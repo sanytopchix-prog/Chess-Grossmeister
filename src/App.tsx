@@ -6,7 +6,7 @@ import { ClubHubView } from './components/ClubHubView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { MatchReplayModal, type ReplaySource } from './components/MatchReplayModal';
 import { PlayArenaView } from './components/PlayArenaView';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { OfflineIndicator } from './components/PWAControls';
 import { PuzzlesHubView } from './components/PuzzlesHubView';
 import { TeachersAcademyView } from './components/TeachersAcademyView';
 import { auth, googleProvider } from './firebase';
@@ -80,6 +80,7 @@ import type {
 } from './types/chess';
 import type { AdminPlayerEditDraft, AnnouncementDraft } from './utils/adminValidation';
 import type { TournamentDraft } from './utils/clubData';
+import { DEFAULT_ONLINE_CLUB_ORIGIN, isNativeWebViewShell } from './utils/onlineEndpoint';
 
 const BASE_NAV_ITEMS: { id: AppTab; label: string; icon: typeof Swords }[] = [
   { id: 'play', label: 'Играть', icon: Swords },
@@ -325,14 +326,39 @@ export default function App() {
       setAuthError('Вход в аккаунт клуба доступен только при открытии онлайн-версии.');
       return;
     }
+    if (typeof window !== 'undefined' && isNativeWebViewShell(window.location)) {
+      setAuthError(
+        `Вход через Google в APK не поддерживается встроенным окном. Откройте клуб в браузере: ${DEFAULT_ONLINE_CLUB_ORIGIN}`
+      );
+      return;
+    }
     setAuthLoading(true);
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
       const msg = err instanceof Error ? err.message : 'Ошибка входа';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Не удалось выполнить вход. Проверьте всплывающие окна в браузере.');
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user')
+      ) {
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'Этот домен не разрешён для входа через Google. Откройте клуб по основной ссылке или добавьте домен в Firebase Console → Authentication → Settings → Authorized domains.'
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Браузер заблокировал окно входа. Разрешите всплывающие окна для сайта и повторите попытку.');
+      } else if (code === 'auth/operation-not-supported-in-this-environment') {
+        setAuthError('Вход через Google не поддерживается в этом окне. Откройте клуб в обычном браузере.');
+      } else {
+        setAuthError(
+          `Не удалось выполнить вход${code ? ` (${code})` : ''}. Откройте клуб в обычном браузере (Chrome) и разрешите всплывающие окна.`
+        );
       }
     } finally {
       setAuthLoading(false);
@@ -825,14 +851,9 @@ export default function App() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {authError && (
-            <p className="text-xs text-rose-300">{authError}</p>
-          )}
-          <div className="ml-auto">
-            <PWAInstallButton />
-          </div>
-        </div>
+        {authError && (
+          <p className="text-xs text-rose-300">{authError}</p>
+        )}
 
         <div key={activeTab} className="animate-panel-in">
           {activeTab === 'play' && (

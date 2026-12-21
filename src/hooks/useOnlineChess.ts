@@ -6,6 +6,7 @@ import type {
   OnlineRoomSummary,
   TimeControlId,
 } from '../types/chess';
+import { resolveOnlineWsUrl } from '../utils/onlineEndpoint';
 
 const SESSION_KEY = 'gm_online_session_v1';
 
@@ -106,8 +107,13 @@ export function useOnlineChess(params: {
       if (disposed) return;
       setConnectionState(attempt === 0 ? 'connecting' : 'reconnecting');
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const wsUrl =
+        typeof window !== 'undefined' ? resolveOnlineWsUrl(window.location) : null;
+      if (!wsUrl) {
+        setConnectionState('idle');
+        return;
+      }
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {

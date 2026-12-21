@@ -80,6 +80,20 @@ function buildMenu(win) {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function isAuthPopupUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      parsed.hostname === 'accounts.google.com' ||
+      parsed.hostname.endsWith('.firebaseapp.com') ||
+      parsed.hostname.endsWith('.google.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function createWindow() {
   const iconPath = path.join(__dirname, '..', 'public', 'pwa-512x512.png');
   const win = new BrowserWindow({
@@ -100,6 +114,22 @@ function createWindow() {
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAuthPopupUrl(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          backgroundColor: '#0E141B',
+          autoHideMenuBar: true,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        },
+      };
+    }
     if (isSafeExternalUrl(url)) {
       shell.openExternal(url);
     }
