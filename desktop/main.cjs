@@ -1,12 +1,12 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, net, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 
 const ONLINE_CLUB_URL =
   process.env.CHESS_CLUB_URL ||
-  'https://ais-pre-rfqguoekuczakcxg2qeeo5-1048059641905.europe-west2.run.app';
+  'https://remix-studio-6836.ai.studio';
 
 let mainWindow = null;
 
@@ -27,12 +27,41 @@ function loadOfflineMode(win) {
   const offlinePath = getOfflineHtmlPath();
   if (fs.existsSync(offlinePath)) {
     win.loadFile(offlinePath);
-  } else {
-    win.loadURL(ONLINE_CLUB_URL);
+    return true;
+  }
+  return false;
+}
+
+async function isUrlReachable(targetUrl) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await net.fetch(targetUrl, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-function loadOnlineMode(win) {
+async function loadOnlineMode(win) {
+  const ok = await isUrlReachable(ONLINE_CLUB_URL);
+  if (!ok) {
+    dialog.showMessageBox(win, {
+      type: 'info',
+      title: 'Онлайн-клуб недоступен',
+      message: 'Онлайн-адрес клуба сейчас не отвечает или приложение ещё не опубликовано.',
+      detail:
+        'Запущена встроенная версия игры: доступны боты, учителя, задачи и игра вдвоём на одном экране.\n\nЧтобы подключить онлайн-клуб (игру по сети, новости, турниры и вход Google), сначала опубликуйте приложение и укажите постоянный адрес.',
+      buttons: ['Понятно'],
+    });
+    loadOfflineMode(win);
+    return;
+  }
   win.loadURL(ONLINE_CLUB_URL);
 }
 
@@ -42,12 +71,14 @@ function buildMenu(win) {
       label: 'Игра',
       submenu: [
         {
-          label: 'Онлайн-клуб (турниры, новости, сеть)',
-          click: () => loadOnlineMode(win),
+          label: 'Встроенная версия (работает всегда)',
+          click: () => loadOfflineMode(win),
         },
         {
-          label: 'Автономный режим (офлайн)',
-          click: () => loadOfflineMode(win),
+          label: 'Онлайн-клуб (турниры, новости, сеть)',
+          click: () => {
+            loadOnlineMode(win).catch(() => loadOfflineMode(win));
+          },
         },
         { type: 'separator' },
         {
@@ -157,17 +188,18 @@ function createWindow() {
     }
   });
 
+  win.webContents.on('did-fail-load', (_event, errorCode) => {
+    if (errorCode !== -3) {
+      loadOfflineMode(win);
+    }
+  });
+
   buildMenu(win);
 
   if (process.env.CHESS_START_OFFLINE === '1') {
     loadOfflineMode(win);
   } else {
-    loadOnlineMode(win);
-    win.webContents.once('did-fail-load', (_event, errorCode) => {
-      if (errorCode !== -3) {
-        loadOfflineMode(win);
-      }
-    });
+    loadOnlineMode(win).catch(() => loadOfflineMode(win));
   }
 
   mainWindow = win;

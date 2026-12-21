@@ -1,5 +1,5 @@
 export const DEFAULT_ONLINE_CLUB_ORIGIN =
-  'https://ais-pre-rfqguoekuczakcxg2qeeo5-1048059641905.europe-west2.run.app';
+  'https://remix-studio-6836.ai.studio';
 
 export interface LocationLike {
   protocol: string;
