@@ -81,7 +81,7 @@ function buildMenu(win) {
 }
 
 function createWindow() {
-  const iconPath = path.join(__dirname, '..', 'favicon.ico');
+  const iconPath = path.join(__dirname, '..', 'public', 'pwa-512x512.png');
   const win = new BrowserWindow({
     width: 1280,
     height: 820,

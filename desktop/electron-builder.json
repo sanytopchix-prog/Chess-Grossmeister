@@ -8,7 +8,6 @@
     "desktop/**/*",
     "dist/grossmeister-offline.html",
     "public/pwa-512x512.png",
-    "favicon.ico",
     "package.json"
   ],
   "extraMetadata": {
@@ -25,7 +24,7 @@
         "arch": ["x64"]
       }
     ],
-    "icon": "favicon.ico"
+    "icon": "public/pwa-512x512.png"
   },
   "nsis": {
     "oneClick": false,
