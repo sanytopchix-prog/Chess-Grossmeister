@@ -1,6 +1,7 @@
 {
   "appId": "ru.grossmeister.chess",
   "productName": "Grossmeister Chess",
+  "publish": null,
   "directories": {
     "output": "release"
   },
