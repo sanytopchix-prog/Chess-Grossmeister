@@ -1,0 +1,710 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && 'email' in request.auth.token
+        && request.auth.token.email == 'sanytopchix@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isNotBanned() {
+      return !exists(/databases/$(database)/documents/banned_users/$(request.auth.uid));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 64 && arr[0].matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string
+        && dateStr.size() == 10
+        && dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidWeeklyPeriodKey(key) {
+      return key is string
+        && key.size() == 8
+        && key.matches('^[0-9]{4}-W[0-9]{2}$');
+    }
+
+    function isValidMonthlyPeriodKey(key) {
+      return key is string
+        && key.size() == 7
+        && key.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isValidRankTitle(title) {
+      return title in [
+        'Новичок',
+        'III разряд',
+        'II разряд',
+        'I разряд',
+        'КМС',
+        'Мастер ФИДЕ',
+        'Международный мастер',
+        'Гроссмейстер'
+      ];
+    }
+
+    function isRankMatchingElo(rankTitle, elo) {
+      return (elo >= 2200 && rankTitle == 'Гроссмейстер')
+        || (elo >= 2000 && elo < 2200 && rankTitle == 'Международный мастер')
+        || (elo >= 1800 && elo < 2000 && rankTitle == 'Мастер ФИДЕ')
+        || (elo >= 1600 && elo < 1800 && rankTitle == 'КМС')
+        || (elo >= 1400 && elo < 1600 && rankTitle == 'I разряд')
+        || (elo >= 1200 && elo < 1400 && rankTitle == 'II разряд')
+        || (elo >= 1000 && elo < 1200 && rankTitle == 'III разряд')
+        || (elo < 1000 && rankTitle == 'Новичок');
+    }
+
+    function isValidLeaderboardName(uid, name) {
+      return exists(/databases/$(database)/documents/leaderboard/$(uid))
+        && get(/databases/$(database)/documents/leaderboard/$(uid)).data.displayName == name;
+    }
+
+    function isBoundedDelta(nextVal, prevVal, maxStep) {
+      return nextVal - prevVal <= maxStep && prevVal - nextVal <= maxStep;
+    }
+
+    function isMonotonicStep(nextVal, prevVal, maxInc) {
+      return nextVal >= prevVal && nextVal <= prevVal + maxInc;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidLeaderboardShape(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'rankTitle', 'elo', 'puzzleRating',
+          'wins', 'losses', 'draws', 'puzzlesSolved',
+          'weeklySolved', 'monthlySolved', 'isPublic', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'rankTitle', 'elo', 'puzzleRating',
+          'wins', 'losses', 'draws', 'puzzlesSolved',
+          'weeklySolved', 'monthlySolved', 'isPublic', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 40
+        && data.elo is int && data.elo >= 400 && data.elo <= 3500
+        && isValidRankTitle(data.rankTitle)
+        && isRankMatchingElo(data.rankTitle, data.elo)
+        && data.puzzleRating is int && data.puzzleRating >= 400 && data.puzzleRating <= 3500
+        && data.wins is int && data.wins >= 0 && data.wins <= 100000
+        && data.losses is int && data.losses >= 0 && data.losses <= 100000
+        && data.draws is int && data.draws >= 0 && data.draws <= 100000
+        && data.puzzlesSolved is int && data.puzzlesSolved >= 0 && data.puzzlesSolved <= 100000
+        && data.weeklySolved is int && data.weeklySolved >= 0 && data.weeklySolved <= 1000
+        && data.monthlySolved is int && data.monthlySolved >= 0 && data.monthlySolved <= 1000
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return isValidLeaderboardShape(data)
+        && data.uid == request.auth.uid
+        && data.isPublic == true;
+    }
+
+    function isValidUserProgress(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'elo', 'puzzleRating',
+          'solvedPuzzleIds', 'completedLessonIds',
+          'weeklyPeriodKey', 'weeklySolvedIds',
+          'monthlyPeriodKey', 'monthlySolvedIds',
+          'boardTheme', 'soundEnabled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'elo', 'puzzleRating',
+          'solvedPuzzleIds', 'completedLessonIds',
+          'weeklyPeriodKey', 'weeklySolvedIds',
+          'monthlyPeriodKey', 'monthlySolvedIds',
+          'boardTheme', 'soundEnabled', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 40
+        && data.email is string && data.email.size() <= 120
+        && data.elo is int && data.elo >= 400 && data.elo <= 3500
+        && data.puzzleRating is int && data.puzzleRating >= 400 && data.puzzleRating <= 3500
+        && isBoundedStringList(data.solvedPuzzleIds, 200)
+        && isBoundedStringList(data.completedLessonIds, 100)
+        && isValidWeeklyPeriodKey(data.weeklyPeriodKey)
+        && isBoundedStringList(data.weeklySolvedIds, 50)
+        && isValidMonthlyPeriodKey(data.monthlyPeriodKey)
+        && isBoundedStringList(data.monthlySolvedIds, 50)
+        && data.boardTheme in ['walnut', 'emerald', 'slate']
+        && data.soundEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMatchRecord(data, matchId) {
+      return data.keys().hasAll([
+          'matchId', 'uid', 'opponentId', 'opponentName', 'opponentElo',
+          'mode', 'result', 'playerColor', 'movesCount', 'eloDelta', 'pgn', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'matchId', 'uid', 'opponentId', 'opponentName', 'opponentElo',
+          'mode', 'result', 'playerColor', 'movesCount', 'eloDelta', 'pgn', 'createdAt'
+        ])
+        && isValidId(data.matchId) && data.matchId == matchId
+        && isValidId(data.uid) && data.uid == request.auth.uid
+        && isValidId(data.opponentId) && data.opponentId.size() <= 64
+        && data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 50
+        && data.opponentElo is int && data.opponentElo >= 400 && data.opponentElo <= 3500
+        && data.mode in ['bot', 'teacher', 'online']
+        && data.result in ['win', 'loss', 'draw']
+        && data.playerColor in ['w', 'b']
+        && data.movesCount is int && data.movesCount >= 0 && data.movesCount <= 1000
+        && data.eloDelta is int && data.eloDelta >= -200 && data.eloDelta <= 200
+        && (data.result != 'win' || data.eloDelta >= 0)
+        && (data.result != 'loss' || data.eloDelta <= 0)
+        && data.pgn is string && data.pgn.size() <= 4000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendship(data, friendshipId) {
+      return data.keys().hasAll([
+          'friendshipId', 'users', 'requesterUid', 'recipientUid',
+          'requesterName', 'recipientName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'friendshipId', 'users', 'requesterUid', 'recipientUid',
+          'requesterName', 'recipientName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.friendshipId) && data.friendshipId == friendshipId
+        && data.users is list && data.users.size() == 2
+        && isValidId(data.users[0]) && isValidId(data.users[1])
+        && data.users[0] != data.users[1]
+        && data.users[0] < data.users[1]
+        && data.friendshipId == data.users[0] + '_' + data.users[1]
+        && isValidId(data.requesterUid) && isValidId(data.recipientUid)
+        && data.requesterUid != data.recipientUid
+        && data.requesterUid in data.users
+        && data.recipientUid in data.users
+        && data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 40
+        && data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 40
+        && data.status in ['pending', 'accepted']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTournament(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId', 'title', 'description', 'creatorUid', 'creatorName',
+          'timeControl', 'format', 'maxPlayers', 'startDate', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tournamentId', 'title', 'description', 'creatorUid', 'creatorName',
+          'timeControl', 'format', 'maxPlayers', 'startDate', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.tournamentId) && data.tournamentId == tournamentId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 60
+        && data.description is string && data.description.size() <= 240
+        && isValidId(data.creatorUid)
+        && data.creatorName is string && data.creatorName.size() >= 2 && data.creatorName.size() <= 40
+        && data.timeControl in ['blitz_5', 'rapid_10', 'unlimited']
+        && data.format in ['arena', 'swiss', 'round_robin']
+        && data.maxPlayers is int && data.maxPlayers >= 4 && data.maxPlayers <= 32
+        && isValidDateString(data.startDate)
+        && data.status in ['open', 'active', 'finished']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTournamentParticipant(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'elo', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'elo', 'joinedAt'])
+        && isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 40
+        && data.elo is int && data.elo >= 400 && data.elo <= 3500
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidSavedGame(data, gameId) {
+      return data.keys().hasAll([
+          'gameId', 'uid', 'title', 'whiteName', 'blackName',
+          'result', 'pgn', 'notes', 'sourceMatchId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'gameId', 'uid', 'title', 'whiteName', 'blackName',
+          'result', 'pgn', 'notes', 'sourceMatchId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.gameId) && data.gameId == gameId
+        && isValidId(data.uid) && data.uid == request.auth.uid
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.whiteName is string && data.whiteName.size() >= 1 && data.whiteName.size() <= 50
+        && data.blackName is string && data.blackName.size() >= 1 && data.blackName.size() <= 50
+        && data.result in ['win', 'loss', 'draw']
+        && data.pgn is string && data.pgn.size() <= 4000
+        && data.notes is string && data.notes.size() <= 500
+        && data.sourceMatchId is string && data.sourceMatchId.size() <= 128 && data.sourceMatchId.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRole(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'grantedByUid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'grantedByUid', 'createdAt'])
+        && isValidId(data.uid) && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 40
+        && isValidId(data.grantedByUid) && data.grantedByUid == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBannedUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'reason', 'bannedByUid', 'bannedByName', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'reason', 'bannedByUid', 'bannedByName', 'createdAt'])
+        && isValidId(data.uid) && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 40
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 200
+        && isValidId(data.bannedByUid) && data.bannedByUid == request.auth.uid
+        && data.bannedByName is string && data.bannedByName.size() >= 2 && data.bannedByName.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAnnouncement(data, announcementId) {
+      return data.keys().hasAll([
+          'announcementId', 'title', 'body', 'category', 'pinned',
+          'authorUid', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'announcementId', 'title', 'body', 'category', 'pinned',
+          'authorUid', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.announcementId) && data.announcementId == announcementId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 80
+        && data.body is string && data.body.size() >= 5 && data.body.size() <= 500
+        && data.category in ['club', 'tournament', 'update', 'guide']
+        && data.pinned is bool
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminLog(data, logId) {
+      return data.keys().hasAll(['logId', 'actorUid', 'actorName', 'action', 'targetId', 'details', 'createdAt'])
+        && data.keys().hasOnly(['logId', 'actorUid', 'actorName', 'action', 'targetId', 'details', 'createdAt'])
+        && isValidId(data.logId) && data.logId == logId
+        && isValidId(data.actorUid) && data.actorUid == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 2 && data.actorName.size() <= 40
+        && data.action in [
+          'update_player',
+          'toggle_visibility',
+          'ban_user',
+          'unban_user',
+          'update_tournament',
+          'delete_tournament',
+          'remove_participant',
+          'create_announcement',
+          'update_announcement',
+          'delete_announcement',
+          'grant_admin',
+          'revoke_admin'
+        ]
+        && isValidId(data.targetId)
+        && data.details is string && data.details.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Public Club Leaderboard (zero PII; admin moderation override)
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && (existing().isPublic == true || isAdmin());
+      allow list: if isAdmin() || (existing().elo >= 400 && existing().elo <= 3500);
+
+      allow create: if isVerifiedUser()
+        && isNotBanned()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isNotBanned()
+            && isOwner(userId)
+            && isValidLeaderboardEntry(incoming())
+            && incoming().isPublic == existing().isPublic
+            && (
+              // Action: Update Display Name / Preferences sync
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+              ||
+              // Action: Sync Match / Puzzle / Lesson Progress (bounded delta & monotonic totals)
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'rankTitle', 'elo', 'puzzleRating',
+                  'wins', 'losses', 'draws', 'puzzlesSolved',
+                  'weeklySolved', 'monthlySolved', 'updatedAt'
+                ])
+                && isBoundedDelta(incoming().elo, existing().elo, 200)
+                && isBoundedDelta(incoming().puzzleRating, existing().puzzleRating, 200)
+                && isMonotonicStep(incoming().wins, existing().wins, 5)
+                && isMonotonicStep(incoming().losses, existing().losses, 5)
+                && isMonotonicStep(incoming().draws, existing().draws, 5)
+                && isMonotonicStep(incoming().puzzlesSolved, existing().puzzlesSolved, 5)
+              )
+            )
+          )
+          ||
+          (
+            // Action: Admin Moderation Override
+            isAdmin()
+            && isValidLeaderboardShape(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'rankTitle', 'elo', 'puzzleRating', 'isPublic', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 2. Private User Profile & Progress (strict owner-only PII isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProgress(incoming())
+        && (incoming().email == '' || ('email' in request.auth.token && request.auth.token.email is string && incoming().email == request.auth.token.email))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isNotBanned()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProgress(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Preferences / Name (atomic displayName sync to leaderboard)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'boardTheme', 'soundEnabled', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.displayName == incoming().displayName
+          )
+          ||
+          // Action: Sync Match / Puzzle / Lesson Progress (atomic rating sync to leaderboard)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'elo', 'puzzleRating', 'solvedPuzzleIds', 'completedLessonIds',
+              'weeklyPeriodKey', 'weeklySolvedIds', 'monthlyPeriodKey', 'monthlySolvedIds',
+              'updatedAt'
+            ])
+            && isBoundedDelta(incoming().elo, existing().elo, 200)
+            && isBoundedDelta(incoming().puzzleRating, existing().puzzleRating, 200)
+            && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.elo == incoming().elo
+            && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.puzzleRating == incoming().puzzleRating
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 3. Private User Match History (immutable once created)
+    match /match_history/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId) && existing().uid == request.auth.uid;
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isNotBanned()
+        && isValidId(matchId)
+        && isValidMatchRecord(incoming(), matchId)
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // 4. Friendships & Pending Requests (participant-only access + verified leaderboard names)
+    match /friendships/{friendshipId} {
+      allow get: if isSignedIn() && isValidId(friendshipId) && request.auth.uid in existing().users;
+      allow list: if isSignedIn() && request.auth.uid in existing().users;
+
+      allow create: if isVerifiedUser()
+        && isNotBanned()
+        && isValidId(friendshipId)
+        && isValidFriendship(incoming(), friendshipId)
+        && incoming().requesterUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidLeaderboardName(request.auth.uid, incoming().requesterName)
+        && isValidLeaderboardName(incoming().recipientUid, incoming().recipientName);
+
+      allow update: if isVerifiedUser()
+        && isNotBanned()
+        && isValidId(friendshipId)
+        && isValidFriendship(incoming(), friendshipId)
+        && existing().status == 'pending'
+        && existing().recipientUid == request.auth.uid
+        && incoming().status == 'accepted'
+        && incoming().friendshipId == existing().friendshipId
+        && incoming().users == existing().users
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().requesterName == existing().requesterName
+        && incoming().recipientName == existing().recipientName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(friendshipId)
+        && (request.auth.uid in existing().users || isAdmin());
+    }
+
+    // 5. Public Club Tournaments (creator monotonic transitions + admin override)
+    match /tournaments/{tournamentId} {
+      allow get: if isValidId(tournamentId) && existing().status in ['open', 'active', 'finished'];
+      allow list: if existing().status in ['open', 'active', 'finished'];
+
+      allow create: if isVerifiedUser()
+        && isNotBanned()
+        && isValidId(tournamentId)
+        && isValidTournament(incoming(), tournamentId)
+        && incoming().creatorUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidLeaderboardName(request.auth.uid, incoming().creatorName);
+
+      allow update: if isVerifiedUser()
+        && isValidId(tournamentId)
+        && isValidTournament(incoming(), tournamentId)
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().creatorName == existing().creatorName
+        && incoming().tournamentId == existing().tournamentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isNotBanned()
+            && existing().creatorUid == request.auth.uid
+            && existing().status != 'finished'
+            && (
+              // Action: Update tournament details while open (cannot shrink maxPlayers)
+              (
+                existing().status == 'open'
+                && incoming().status == 'open'
+                && incoming().maxPlayers >= existing().maxPlayers
+                && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'timeControl', 'format', 'maxPlayers', 'startDate', 'updatedAt'])
+              )
+              ||
+              // Action: Start tournament (open -> active)
+              (existing().status == 'open' && incoming().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+              ||
+              // Action: Finish tournament (active -> finished)
+              (existing().status == 'active' && incoming().status == 'finished' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            )
+          )
+          ||
+          (
+            // Action: Admin Override (may update metadata or correct status)
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'timeControl', 'format', 'maxPlayers', 'startDate', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(tournamentId);
+
+      // 5a. Tournament Participants subcollection (Master Gate + admin kick)
+      match /participants/{userId} {
+        allow get: if isValidId(tournamentId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+        allow list: if exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow create: if isVerifiedUser()
+          && isNotBanned()
+          && isValidId(tournamentId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidTournamentParticipant(incoming(), userId)
+          && incoming().joinedAt == request.time
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status == 'open'
+          && exists(/databases/$(database)/documents/leaderboard/$(userId))
+          && get(/databases/$(database)/documents/leaderboard/$(userId)).data.displayName == incoming().displayName
+          && get(/databases/$(database)/documents/leaderboard/$(userId)).data.elo == incoming().elo;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(tournamentId)
+          && isValidId(userId)
+          && (
+            isAdmin()
+            || (
+              isOwner(userId)
+              && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+              && get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status == 'open'
+            )
+          );
+      }
+    }
+
+    // 6. Private Saved Games / Annotated Studies (strict owner-only + sourceMatchId ownership check)
+    match /saved_games/{gameId} {
+      allow get: if isSignedIn() && isValidId(gameId) && existing().uid == request.auth.uid;
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isNotBanned()
+        && isValidId(gameId)
+        && isValidSavedGame(incoming(), gameId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().sourceMatchId == ''
+          || (
+            exists(/databases/$(database)/documents/match_history/$(incoming().sourceMatchId))
+            && get(/databases/$(database)/documents/match_history/$(incoming().sourceMatchId)).data.uid == request.auth.uid
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidSavedGame(incoming(), gameId)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().gameId == existing().gameId
+        && incoming().whiteName == existing().whiteName
+        && incoming().blackName == existing().blackName
+        && incoming().result == existing().result
+        && incoming().pgn == existing().pgn
+        && incoming().sourceMatchId == existing().sourceMatchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(gameId)
+        && existing().uid == request.auth.uid;
+    }
+
+    // 7. Delegated Administrators (managed strictly by root owner)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isBootstrapAdmin()
+        && isValidId(userId)
+        && isValidAdminRole(incoming(), userId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/leaderboard/$(userId));
+
+      allow update: if false;
+
+      allow delete: if isBootstrapAdmin() && isValidId(userId);
+    }
+
+    // 8. Banned Users (enforced across club writes; managed by admins)
+    match /banned_users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && !exists(/databases/$(database)/documents/admins/$(userId))
+        && isValidBannedUser(incoming(), userId)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 9. Club Announcements (public read, admin write)
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && existing().pinned in [true, false];
+      allow list: if existing().pinned in [true, false];
+
+      allow create: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming(), announcementId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming(), announcementId)
+        && incoming().announcementId == existing().announcementId
+        && incoming().authorUid == existing().authorUid
+        && incoming().authorName == existing().authorName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'pinned', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // 10. Immutable Administrative Audit Log
+    match /admin_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAdminLog(incoming(), logId)
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}

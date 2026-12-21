@@ -1,0 +1,14 @@
+{
+  "appId": "ru.grossmeister.chess",
+  "appName": "Гроссмейстер",
+  "webDir": "dist",
+  "backgroundColor": "#0E141B",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

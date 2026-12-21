@@ -1,0 +1,8 @@
+{
+  "name": "Remix Гроссмейстер — Шахматный клуб",
+  "description": "Шахматная арена для ПК и Android: боты разных уровней, наставники-учителя, задачи дня, недели и месяца, и живой рейтинг клуба.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

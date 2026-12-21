@@ -1,0 +1,722 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public club leaderboard rating profile for a chess player (contains no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner user ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Public player handle shown on the club leaderboard."
+        },
+        "rankTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "enum": [
+            "Новичок",
+            "III разряд",
+            "II разряд",
+            "I разряд",
+            "КМС",
+            "Мастер ФИДЕ",
+            "Международный мастер",
+            "Гроссмейстер"
+          ],
+          "description": "Chess rank title derived from ELO."
+        },
+        "elo": {
+          "type": "integer",
+          "description": "Classical/rapid ELO rating (400-3500)."
+        },
+        "puzzleRating": {
+          "type": "integer",
+          "description": "Tactical puzzle rating (400-3500)."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total rated wins."
+        },
+        "losses": {
+          "type": "integer",
+          "description": "Total rated losses."
+        },
+        "draws": {
+          "type": "integer",
+          "description": "Total rated draws."
+        },
+        "puzzlesSolved": {
+          "type": "integer",
+          "description": "Total puzzles solved."
+        },
+        "weeklySolved": {
+          "type": "integer",
+          "description": "Weekly challenge puzzles solved in current week."
+        },
+        "monthlySolved": {
+          "type": "integer",
+          "description": "Monthly challenge puzzles solved in current month."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether entry is visible on the public club leaderboard."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "rankTitle",
+        "elo",
+        "puzzleRating",
+        "wins",
+        "losses",
+        "draws",
+        "puzzlesSolved",
+        "weeklySolved",
+        "monthlySolved",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProgress": {
+      "title": "UserProgress",
+      "description": "Private player progress, solved puzzle tracking, completed lessons, and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "elo": {
+          "type": "integer"
+        },
+        "puzzleRating": {
+          "type": "integer"
+        },
+        "solvedPuzzleIds": {
+          "type": "array",
+          "description": "Bounded list of solved puzzle IDs (max 200)."
+        },
+        "completedLessonIds": {
+          "type": "array",
+          "description": "Bounded list of completed teacher lesson IDs (max 100)."
+        },
+        "weeklyPeriodKey": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-W[0-9]{2}$"
+        },
+        "weeklySolvedIds": {
+          "type": "array",
+          "description": "Bounded list of solved weekly puzzle IDs (max 50)."
+        },
+        "monthlyPeriodKey": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "monthlySolvedIds": {
+          "type": "array",
+          "description": "Bounded list of solved monthly puzzle IDs (max 50)."
+        },
+        "boardTheme": {
+          "type": "string",
+          "enum": ["walnut", "emerald", "slate"]
+        },
+        "soundEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "elo",
+        "puzzleRating",
+        "solvedPuzzleIds",
+        "completedLessonIds",
+        "weeklyPeriodKey",
+        "weeklySolvedIds",
+        "monthlyPeriodKey",
+        "monthlySolvedIds",
+        "boardTheme",
+        "soundEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Completed rated game against a bot, teacher, or online opponent.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "opponentId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "opponentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "opponentElo": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["bot", "teacher", "online"]
+        },
+        "result": {
+          "type": "string",
+          "enum": ["win", "loss", "draw"]
+        },
+        "playerColor": {
+          "type": "string",
+          "enum": ["w", "b"]
+        },
+        "movesCount": {
+          "type": "integer"
+        },
+        "eloDelta": {
+          "type": "integer"
+        },
+        "pgn": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "matchId",
+        "uid",
+        "opponentId",
+        "opponentName",
+        "opponentElo",
+        "mode",
+        "result",
+        "playerColor",
+        "movesCount",
+        "eloDelta",
+        "pgn",
+        "createdAt"
+      ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Mutual friendship link or pending friend request between two club players.",
+      "type": "object",
+      "properties": {
+        "friendshipId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "users": {
+          "type": "array",
+          "description": "Sorted pair of two participant UIDs (exact length 2)."
+        },
+        "requesterUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "friendshipId",
+        "users",
+        "requesterUid",
+        "recipientUid",
+        "requesterName",
+        "recipientName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Public club chess tournament event metadata.",
+      "type": "object",
+      "properties": {
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "creatorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "timeControl": {
+          "type": "string",
+          "enum": ["blitz_5", "rapid_10", "unlimited"]
+        },
+        "format": {
+          "type": "string",
+          "enum": ["arena", "swiss", "round_robin"]
+        },
+        "maxPlayers": {
+          "type": "integer"
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "active", "finished"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tournamentId",
+        "title",
+        "description",
+        "creatorUid",
+        "creatorName",
+        "timeControl",
+        "format",
+        "maxPlayers",
+        "startDate",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TournamentParticipant": {
+      "title": "TournamentParticipant",
+      "description": "Registered player inside a club tournament.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "elo": {
+          "type": "integer"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "elo",
+        "joinedAt"
+      ]
+    },
+    "SavedGame": {
+      "title": "SavedGame",
+      "description": "Private bookmarked chess game or annotated study saved by a player.",
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "whiteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "blackName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "result": {
+          "type": "string",
+          "enum": ["win", "loss", "draw"]
+        },
+        "pgn": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "sourceMatchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "gameId",
+        "uid",
+        "title",
+        "whiteName",
+        "blackName",
+        "result",
+        "pgn",
+        "notes",
+        "sourceMatchId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Delegated club administrator granted by the root owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "grantedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "grantedByUid", "createdAt"]
+    },
+    "BannedUser": {
+      "title": "BannedUser",
+      "description": "Active club suspension preventing new writes and participation.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "bannedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bannedByName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "reason", "bannedByUid", "bannedByName", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Public club announcement or news card managed by administrators.",
+      "type": "object",
+      "properties": {
+        "announcementId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "body": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500
+        },
+        "category": {
+          "type": "string",
+          "enum": ["club", "tournament", "update", "guide"]
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["announcementId", "title", "body", "category", "pinned", "authorUid", "authorName", "createdAt", "updatedAt"]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Immutable audit log entry for club administrative actions.",
+      "type": "object",
+      "properties": {
+        "logId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "update_player",
+            "toggle_visibility",
+            "ban_user",
+            "unban_user",
+            "update_tournament",
+            "delete_tournament",
+            "remove_participant",
+            "create_announcement",
+            "update_announcement",
+            "delete_announcement",
+            "grant_admin",
+            "revoke_admin"
+          ]
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["logId", "actorUid", "actorName", "action", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public club leaderboard entries indexed by ELO."
+    },
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProgress"
+      },
+      "description": "Private player progress, email, preferences, and puzzle/lesson completion lists."
+    },
+    "/match_history/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/MatchRecord"
+      },
+      "description": "Private per-user completed match archive."
+    },
+    "/friendships/{friendshipId}": {
+      "schema": {
+        "$ref": "#/entities/Friendship"
+      },
+      "description": "Private mutual friendships and pending requests between two players."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": {
+        "$ref": "#/entities/Tournament"
+      },
+      "description": "Public club tournaments with status lifecycle."
+    },
+    "/tournaments/{tournamentId}/participants/{userId}": {
+      "schema": {
+        "$ref": "#/entities/TournamentParticipant"
+      },
+      "description": "Registered participants for a tournament (Master Gate against parent status)."
+    },
+    "/saved_games/{gameId}": {
+      "schema": {
+        "$ref": "#/entities/SavedGame"
+      },
+      "description": "Private per-user bookmarked games and study annotations."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRole"
+      },
+      "description": "Delegated club administrators controlled exclusively by the root owner."
+    },
+    "/banned_users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/BannedUser"
+      },
+      "description": "Suspended player accounts restricted from club mutations."
+    },
+    "/announcements/{announcementId}": {
+      "schema": {
+        "$ref": "#/entities/Announcement"
+      },
+      "description": "Public club announcements published by administrators."
+    },
+    "/admin_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/AdminLog"
+      },
+      "description": "Immutable administrative audit log."
+    }
+  }
+}

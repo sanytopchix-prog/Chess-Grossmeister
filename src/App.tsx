@@ -1,0 +1,1001 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { GraduationCap, Puzzle, Shield, Swords, Trophy, Users } from 'lucide-react';
+import { AdminPanelView } from './components/AdminPanelView';
+import { ClubHubView } from './components/ClubHubView';
+import { LeaderboardView } from './components/LeaderboardView';
+import { MatchReplayModal, type ReplaySource } from './components/MatchReplayModal';
+import { PlayArenaView } from './components/PlayArenaView';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { PuzzlesHubView } from './components/PuzzlesHubView';
+import { TeachersAcademyView } from './components/TeachersAcademyView';
+import { auth, googleProvider } from './firebase';
+import {
+  adminBanUser,
+  adminCreateAnnouncement,
+  adminDeleteAnnouncement,
+  adminDeleteTournament,
+  adminPublishStarterNews,
+  adminRemoveParticipant,
+  adminSetTournamentStatus,
+  adminToggleAnnouncementPin,
+  adminUnbanUser,
+  adminUpdateAnnouncement,
+  adminUpdateLeaderboardPlayer,
+  checkUserAdminStatus,
+  checkUserBanStatus,
+  fetchAdminLogs,
+  fetchAdminRoles,
+  fetchAnnouncements,
+  fetchBannedUsers,
+  rootGrantAdmin,
+  rootRevokeAdmin,
+} from './services/adminService';
+import {
+  acceptFriendRequest,
+  createTournament,
+  deleteSavedGame,
+  fetchSavedGames,
+  fetchTournamentParticipants,
+  fetchTournaments,
+  joinTournament,
+  leaveTournament,
+  removeFriendship,
+  saveGameFromMatch,
+  sendFriendRequest,
+  subscribeUserFriendships,
+  transitionTournamentStatus,
+  updateSavedGameNotes,
+} from './services/clubService';
+import {
+  calculateEloDelta,
+  clampRating,
+  ensureUserCloudProfile,
+  fetchUserMatches,
+  loadLocalProgress,
+  normalizePeriods,
+  recordMatchInCloud,
+  sanitizeDisplayName,
+  saveLocalProgress,
+  subscribeLeaderboard,
+  syncProgressToCloud,
+  updatePreferencesInCloud,
+} from './services/ratingService';
+import type {
+  AdminLogRecord,
+  AdminRoleRecord,
+  AnnouncementRecord,
+  AppTab,
+  BannedUserRecord,
+  BoardTheme,
+  ChessPuzzle,
+  FriendshipRecord,
+  LeaderboardEntry,
+  MatchRecord,
+  SavedGameRecord,
+  TournamentParticipantRecord,
+  TournamentRecord,
+  TournamentStatus,
+  UserProgress,
+} from './types/chess';
+import type { AdminPlayerEditDraft, AnnouncementDraft } from './utils/adminValidation';
+import type { TournamentDraft } from './utils/clubData';
+
+const BASE_NAV_ITEMS: { id: AppTab; label: string; icon: typeof Swords }[] = [
+  { id: 'play', label: 'Играть', icon: Swords },
+  { id: 'teachers', label: 'Учителя', icon: GraduationCap },
+  { id: 'puzzles', label: 'Задачи', icon: Puzzle },
+  { id: 'club', label: 'Клуб', icon: Users },
+  { id: 'leaderboard', label: 'Рейтинг', icon: Trophy },
+];
+
+const ADMIN_NAV_ITEM: { id: AppTab; label: string; icon: typeof Swords } = {
+  id: 'admin',
+  label: 'Админ',
+  icon: Shield,
+};
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>('play');
+  const [sparringOpponentId, setSparringOpponentId] = useState<string | null>(null);
+  const [initialRoomCode] = useState<string | null>(() => {
+    try {
+      const code = new URLSearchParams(window.location.search).get('room');
+      return code ? code.trim().toUpperCase().slice(0, 8) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [progress, setProgress] = useState<UserProgress>(() => loadLocalProgress());
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(true);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
+  const [matchHistory, setMatchHistory] = useState<MatchRecord[]>([]);
+
+  const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
+  const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
+  const [tournamentsLoading, setTournamentsLoading] = useState(false);
+  const [participantsByTournament, setParticipantsByTournament] = useState<
+    Record<string, TournamentParticipantRecord[]>
+  >({});
+  const [savedGames, setSavedGames] = useState<SavedGameRecord[]>([]);
+  const [savedGamesLoading, setSavedGamesLoading] = useState(false);
+  const [replaySource, setReplaySource] = useState<ReplaySource | null>(null);
+
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isRootOwner, setIsRootOwner] = useState(false);
+  const [banRecord, setBanRecord] = useState<BannedUserRecord | null>(null);
+  const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
+  const [announcementsLoading, setAnnouncementsLoading] = useState(false);
+  const [adminRoles, setAdminRoles] = useState<AdminRoleRecord[]>([]);
+  const [bannedUsers, setBannedUsers] = useState<BannedUserRecord[]>([]);
+  const [adminLogs, setAdminLogs] = useState<AdminLogRecord[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+
+  const isFileMode = typeof window !== 'undefined' && window.location.protocol === 'file:';
+
+  const navItems = useMemo(
+    () => (isAdmin ? [...BASE_NAV_ITEMS, ADMIN_NAV_ITEM] : BASE_NAV_ITEMS),
+    [isAdmin]
+  );
+
+  const alreadySavedMatchIds = useMemo(
+    () => new Set(savedGames.map((g) => g.sourceMatchId).filter(Boolean)),
+    [savedGames]
+  );
+
+  const loadTournamentsList = useCallback(async () => {
+    if (isFileMode) return;
+    setTournamentsLoading(true);
+    try {
+      const list = await fetchTournaments();
+      setTournaments(list);
+    } catch (err) {
+      console.error('Tournaments fetch failed:', err);
+    } finally {
+      setTournamentsLoading(false);
+    }
+  }, [isFileMode]);
+
+  const loadAnnouncements = useCallback(async () => {
+    if (isFileMode) return;
+    setAnnouncementsLoading(true);
+    try {
+      const list = await fetchAnnouncements(20);
+      setAnnouncements(list);
+    } catch (err) {
+      console.error('Announcements fetch failed:', err);
+    } finally {
+      setAnnouncementsLoading(false);
+    }
+  }, [isFileMode]);
+
+  const loadAdminDashboard = useCallback(async () => {
+    if (isFileMode || !isAdmin) return;
+    setAdminLoading(true);
+    try {
+      const [roles, bans, anns, logs, tourns] = await Promise.all([
+        fetchAdminRoles(),
+        fetchBannedUsers(),
+        fetchAnnouncements(20),
+        fetchAdminLogs(),
+        fetchTournaments(),
+      ]);
+      setAdminRoles(roles);
+      setBannedUsers(bans);
+      setAnnouncements(anns);
+      setAdminLogs(logs);
+      setTournaments(tourns);
+    } catch (err) {
+      console.error('Admin dashboard fetch failed:', err);
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [isAdmin, isFileMode]);
+
+  // Auth listener
+  useEffect(() => {
+    if (isFileMode) {
+      setAuthReady(true);
+      return;
+    }
+    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (firebaseUser) {
+        try {
+          const [role, ban] = await Promise.all([
+            checkUserAdminStatus({
+              uid: firebaseUser.uid,
+              email: firebaseUser.email,
+              emailVerified: firebaseUser.emailVerified,
+            }),
+            checkUserBanStatus(firebaseUser.uid),
+          ]);
+          setIsAdmin(role.isAdmin);
+          setIsRootOwner(role.isRootOwner);
+          setBanRecord(ban);
+
+          const synced = await ensureUserCloudProfile(firebaseUser, loadLocalProgress());
+          setProgress(synced);
+          const [matches, saved] = await Promise.all([
+            fetchUserMatches(firebaseUser.uid),
+            fetchSavedGames(firebaseUser.uid),
+          ]);
+          setMatchHistory(matches);
+          setSavedGames(saved);
+        } catch (err) {
+          console.error('Cloud sync failed:', err);
+        }
+      } else {
+        setIsAdmin(false);
+        setIsRootOwner(false);
+        setBanRecord(null);
+        setAdminRoles([]);
+        setBannedUsers([]);
+        setAdminLogs([]);
+        setMatchHistory([]);
+        setFriendships([]);
+        setSavedGames([]);
+        setActiveTab((prev) => (prev === 'admin' ? 'play' : prev));
+      }
+    });
+    return unsub;
+  }, [isFileMode]);
+
+  // Live club leaderboard listener
+  useEffect(() => {
+    if (isFileMode) {
+      setLeaderboardLoading(false);
+      return;
+    }
+    setLeaderboardLoading(true);
+    const unsub = subscribeLeaderboard(
+      (entries) => {
+        setLeaderboard(entries);
+        setLeaderboardLoading(false);
+        setLeaderboardError(null);
+      },
+      (err) => {
+        setLeaderboardLoading(false);
+        setLeaderboardError(err.message);
+      }
+    );
+    return unsub;
+  }, [isFileMode]);
+
+  // Live friendships listener for signed-in user
+  useEffect(() => {
+    if (isFileMode || !user?.uid) {
+      setFriendships([]);
+      return;
+    }
+    const unsub = subscribeUserFriendships(
+      user.uid,
+      (items) => setFriendships(items),
+      (err) => console.error('Friendships subscription error:', err)
+    );
+    return unsub;
+  }, [isFileMode, user?.uid]);
+
+  // Load tournaments & announcements when entering Club tab
+  useEffect(() => {
+    if (activeTab === 'club' && !isFileMode) {
+      loadTournamentsList();
+      loadAnnouncements();
+      if (user?.uid) {
+        setSavedGamesLoading(true);
+        fetchSavedGames(user.uid)
+          .then(setSavedGames)
+          .catch((err) => console.error('Saved games load error:', err))
+          .finally(() => setSavedGamesLoading(false));
+      }
+    }
+  }, [activeTab, isFileMode, loadAnnouncements, loadTournamentsList, user?.uid]);
+
+  // Load admin console data when opening Admin tab
+  useEffect(() => {
+    if (activeTab === 'admin' && isAdmin && !isFileMode) {
+      loadAdminDashboard();
+    }
+  }, [activeTab, isAdmin, isFileMode, loadAdminDashboard]);
+
+  const persistProgress = useCallback(
+    (next: UserProgress) => {
+      const normalized = normalizePeriods(next);
+      setProgress(normalized);
+      saveLocalProgress(normalized);
+      if (user) {
+        syncProgressToCloud(user.uid, normalized).catch((err) => {
+          console.error('Progress cloud sync error:', err);
+        });
+      }
+    },
+    [user]
+  );
+
+  const handleSignIn = async () => {
+    if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+      setAuthError('Вход в аккаунт клуба доступен только при открытии онлайн-версии.');
+      return;
+    }
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Ошибка входа';
+      if (!msg.includes('popup-closed-by-user')) {
+        setAuthError('Не удалось выполнить вход. Проверьте всплывающие окна в браузере.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+  };
+
+  const handleMatchFinished = useCallback(
+    (params: {
+      opponentId: string;
+      opponentName: string;
+      opponentElo: number;
+      mode: 'bot' | 'teacher' | 'online';
+      result: 'win' | 'loss' | 'draw';
+      playerColor: 'w' | 'b';
+      movesCount: number;
+      pgn: string;
+    }): number => {
+      const score = params.result === 'win' ? 1 : params.result === 'draw' ? 0.5 : 0;
+      const delta = calculateEloDelta(progress.elo, params.opponentElo, score);
+      const nextElo = clampRating(progress.elo + delta);
+
+      const next: UserProgress = {
+        ...progress,
+        elo: nextElo,
+        wins: progress.wins + (params.result === 'win' ? 1 : 0),
+        losses: progress.losses + (params.result === 'loss' ? 1 : 0),
+        draws: progress.draws + (params.result === 'draw' ? 1 : 0),
+      };
+
+      persistProgress(next);
+
+      if (user) {
+        recordMatchInCloud(user.uid, {
+          opponentId: params.opponentId,
+          opponentName: params.opponentName,
+          opponentElo: params.opponentElo,
+          mode: params.mode,
+          result: params.result,
+          playerColor: params.playerColor,
+          movesCount: params.movesCount,
+          eloDelta: delta,
+          pgn: params.pgn,
+        })
+          .then(() => fetchUserMatches(user.uid).then(setMatchHistory))
+          .catch((err) => console.error('Match save error:', err));
+      }
+
+      return delta;
+    },
+    [persistProgress, progress, user]
+  );
+
+  const handleSolvePuzzle = useCallback(
+    (puzzle: ChessPuzzle) => {
+      const normalized = normalizePeriods(progress);
+      const alreadySolved = normalized.solvedPuzzleIds.includes(puzzle.id);
+
+      const solvedPuzzleIds = alreadySolved
+        ? normalized.solvedPuzzleIds
+        : [puzzle.id, ...normalized.solvedPuzzleIds].slice(0, 200);
+
+      const weeklySolvedIds =
+        puzzle.bucket === 'weekly' && !normalized.weeklySolvedIds.includes(puzzle.id)
+          ? [puzzle.id, ...normalized.weeklySolvedIds].slice(0, 50)
+          : normalized.weeklySolvedIds;
+
+      const monthlySolvedIds =
+        puzzle.bucket === 'monthly' && !normalized.monthlySolvedIds.includes(puzzle.id)
+          ? [puzzle.id, ...normalized.monthlySolvedIds].slice(0, 50)
+          : normalized.monthlySolvedIds;
+
+      const bonus = puzzle.bucket === 'monthly' ? 25 : puzzle.bucket === 'weekly' ? 18 : 12;
+      const nextPuzzleRating = alreadySolved
+        ? normalized.puzzleRating
+        : clampRating(normalized.puzzleRating + bonus);
+
+      persistProgress({
+        ...normalized,
+        puzzleRating: nextPuzzleRating,
+        solvedPuzzleIds,
+        weeklySolvedIds,
+        monthlySolvedIds,
+      });
+    },
+    [persistProgress, progress]
+  );
+
+  const handleCompleteLesson = useCallback(
+    (lessonId: string, xpReward: number) => {
+      if (progress.completedLessonIds.includes(lessonId)) return;
+      const completedLessonIds = [lessonId, ...progress.completedLessonIds].slice(0, 100);
+      const nextElo = clampRating(progress.elo + Math.round(xpReward * 0.25));
+      persistProgress({
+        ...progress,
+        elo: nextElo,
+        completedLessonIds,
+      });
+    },
+    [persistProgress, progress]
+  );
+
+  const handleChangeBoardTheme = (theme: BoardTheme) => {
+    const next = { ...progress, boardTheme: theme };
+    setProgress(next);
+    saveLocalProgress(next);
+    if (user) {
+      updatePreferencesInCloud(user.uid, next.displayName, theme, next.soundEnabled).catch(() => {});
+    }
+  };
+
+  const handleToggleSound = () => {
+    const nextSound = !progress.soundEnabled;
+    const next = { ...progress, soundEnabled: nextSound };
+    setProgress(next);
+    saveLocalProgress(next);
+    if (user) {
+      updatePreferencesInCloud(user.uid, next.displayName, next.boardTheme, nextSound).catch(() => {});
+    }
+  };
+
+  const handleSaveDisplayName = async (newName: string) => {
+    const safeName = sanitizeDisplayName(newName);
+    const next = { ...progress, displayName: safeName };
+    setProgress(next);
+    saveLocalProgress(next);
+    if (user) {
+      await updatePreferencesInCloud(user.uid, safeName, next.boardTheme, next.soundEnabled);
+    }
+  };
+
+  const handleStartSparring = (teacherId: string) => {
+    setSparringOpponentId(teacherId);
+    setActiveTab('play');
+  };
+
+  const handleLoadParticipants = useCallback(async (tournamentId: string) => {
+    const list = await fetchTournamentParticipants(tournamentId);
+    setParticipantsByTournament((prev) => ({ ...prev, [tournamentId]: list }));
+  }, []);
+
+  const handleCreateTournament = useCallback(
+    async (draft: TournamentDraft) => {
+      if (!user) return;
+      await createTournament({
+        creatorUid: user.uid,
+        creatorName: progress.displayName,
+        draft,
+      });
+      await loadTournamentsList();
+    },
+    [loadTournamentsList, progress.displayName, user]
+  );
+
+  const handleJoinTournament = useCallback(
+    async (tournamentId: string) => {
+      if (!user) return;
+      await joinTournament({
+        tournamentId,
+        uid: user.uid,
+        displayName: progress.displayName,
+        elo: progress.elo,
+      });
+      await handleLoadParticipants(tournamentId);
+    },
+    [handleLoadParticipants, progress.displayName, progress.elo, user]
+  );
+
+  const handleLeaveTournament = useCallback(
+    async (tournamentId: string) => {
+      if (!user) return;
+      await leaveTournament(tournamentId, user.uid);
+      await handleLoadParticipants(tournamentId);
+    },
+    [handleLoadParticipants, user]
+  );
+
+  const handleTransitionTournament = useCallback(
+    async (tournamentId: string, nextStatus: 'active' | 'finished') => {
+      await transitionTournamentStatus(tournamentId, nextStatus);
+      await loadTournamentsList();
+    },
+    [loadTournamentsList]
+  );
+
+  const handleSendFriendRequest = useCallback(
+    async (entry: LeaderboardEntry) => {
+      if (!user) return;
+      await sendFriendRequest({
+        requesterUid: user.uid,
+        requesterName: progress.displayName,
+        recipientUid: entry.uid,
+        recipientName: entry.displayName,
+      });
+    },
+    [progress.displayName, user]
+  );
+
+  const handleAcceptFriendRequest = useCallback(async (friendshipId: string) => {
+    await acceptFriendRequest(friendshipId);
+  }, []);
+
+  const handleRemoveFriendship = useCallback(async (friendshipId: string) => {
+    await removeFriendship(friendshipId);
+  }, []);
+
+  const handleOpenMatchReplay = useCallback(
+    (match: MatchRecord) => {
+      const whiteName = match.playerColor === 'w' ? progress.displayName : match.opponentName;
+      const blackName = match.playerColor === 'b' ? progress.displayName : match.opponentName;
+      setReplaySource({ kind: 'match', match, whiteName, blackName });
+    },
+    [progress.displayName]
+  );
+
+  const handleSaveMatchToArchive = useCallback(
+    async (match: MatchRecord, title: string, notes: string) => {
+      if (!user) return;
+      const created = await saveGameFromMatch({
+        uid: user.uid,
+        playerName: progress.displayName,
+        match,
+        title,
+        notes,
+      });
+      setSavedGames((prev) => [created, ...prev]);
+    },
+    [progress.displayName, user]
+  );
+
+  const handleUpdateSavedNotes = useCallback(
+    async (gameId: string, title: string, notes: string) => {
+      await updateSavedGameNotes(gameId, title, notes);
+      setSavedGames((prev) =>
+        prev.map((g) =>
+          g.gameId === gameId
+            ? { ...g, title: title.trim(), notes: notes.trim(), updatedAtMs: Date.now() }
+            : g
+        )
+      );
+    },
+    []
+  );
+
+  const handleDeleteSavedGame = useCallback(async (gameId: string) => {
+    await deleteSavedGame(gameId);
+    setSavedGames((prev) => prev.filter((g) => g.gameId !== gameId));
+  }, []);
+
+  const handleAdminUpdatePlayer = useCallback(
+    async (targetUid: string, draft: AdminPlayerEditDraft) => {
+      if (!user) return;
+      await adminUpdateLeaderboardPlayer({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        targetUid,
+        draft,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleAdminBanUser = useCallback(
+    async (targetUid: string, targetName: string, reason: string) => {
+      if (!user) return;
+      await adminBanUser({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        targetUid,
+        targetName,
+        reason,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleAdminUnbanUser = useCallback(
+    async (targetUid: string, targetName: string) => {
+      if (!user) return;
+      await adminUnbanUser({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        targetUid,
+        targetName,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleRootGrantAdmin = useCallback(
+    async (targetUid: string, targetName: string) => {
+      if (!user) return;
+      await rootGrantAdmin({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        targetUid,
+        targetName,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleRootRevokeAdmin = useCallback(
+    async (targetUid: string, targetName: string) => {
+      if (!user) return;
+      await rootRevokeAdmin({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        targetUid,
+        targetName,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleAdminSetTournamentStatus = useCallback(
+    async (tournamentId: string, title: string, status: TournamentStatus) => {
+      if (!user) return;
+      await adminSetTournamentStatus({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        tournamentId,
+        title,
+        status,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleAdminDeleteTournament = useCallback(
+    async (tournamentId: string, title: string) => {
+      if (!user) return;
+      await adminDeleteTournament({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        tournamentId,
+        title,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleAdminRemoveParticipant = useCallback(
+    async (tournamentId: string, participantUid: string, participantName: string) => {
+      if (!user) return;
+      await adminRemoveParticipant({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        tournamentId,
+        participantUid,
+        participantName,
+      });
+      await Promise.all([handleLoadParticipants(tournamentId), loadAdminDashboard()]);
+    },
+    [handleLoadParticipants, loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleAdminCreateAnnouncement = useCallback(
+    async (draft: AnnouncementDraft) => {
+      if (!user) return;
+      await adminCreateAnnouncement({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        draft,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleAdminUpdateAnnouncement = useCallback(
+    async (announcementId: string, draft: AnnouncementDraft) => {
+      if (!user) return;
+      await adminUpdateAnnouncement({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        announcementId,
+        draft,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  const handleAdminPublishStarterNews = useCallback(async () => {
+    if (!user) return;
+    await adminPublishStarterNews({
+      actorUid: user.uid,
+      actorName: progress.displayName,
+    });
+    await loadAdminDashboard();
+  }, [loadAdminDashboard, progress.displayName, user]);
+
+  const handleAdminToggleAnnouncementPin = useCallback(
+    async (announcementId: string, pinned: boolean) => {
+      await adminToggleAnnouncementPin({ announcementId, pinned });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard]
+  );
+
+  const handleAdminDeleteAnnouncement = useCallback(
+    async (announcementId: string, title: string) => {
+      if (!user) return;
+      await adminDeleteAnnouncement({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        announcementId,
+        title,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
+  return (
+    <div className="min-h-screen bg-[#0E141B] text-[#F1F5F9] flex flex-col">
+      {/* Three-Zone Top Bar */}
+      <header className="sticky top-0 z-30 bg-[#0E141B]/90 backdrop-blur-md border-b border-slate-800/90">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single text element wordmark */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('play')}
+            className="font-display text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer text-left"
+          >
+            Гроссмейстер
+          </button>
+
+          {/* Zone 2: 4 concise single-line text nav links (Desktop) */}
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 cursor-pointer ${
+                    active
+                      ? 'text-[#D4A853] border-[#D4A853]'
+                      : 'text-slate-300 border-transparent hover:text-white hover:border-slate-600'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: 1 primary action */}
+          <div className="flex items-center shrink-0">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('leaderboard')}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-[#161F29] border border-slate-700 hover:border-[#D4A853] text-xs font-semibold text-white transition whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span className="font-mono-tabular text-[#D4A853]">{progress.elo}</span> · {progress.displayName}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!authReady || authLoading}
+                onClick={handleSignIn}
+                className="min-h-[40px] px-4 py-1.5 rounded-lg bg-[#D4A853] text-[#0E141B] hover:brightness-110 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Войти в клуб
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-10 space-y-4">
+        {banRecord && (
+          <div className="px-4 py-3 rounded-xl bg-rose-950/60 border border-rose-800/70 text-xs text-rose-200">
+            Ваш доступ к турнирам, заявкам в друзья и обновлению рейтинга ограничен администратором. Причина: <strong>{banRecord.reason}</strong>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {authError && (
+            <p className="text-xs text-rose-300">{authError}</p>
+          )}
+          <div className="ml-auto">
+            <PWAInstallButton />
+          </div>
+        </div>
+
+        <div key={activeTab} className="animate-panel-in">
+          {activeTab === 'play' && (
+            <PlayArenaView
+              playerName={progress.displayName}
+              playerElo={progress.elo}
+              uid={user?.uid || null}
+              boardTheme={progress.boardTheme}
+              soundEnabled={progress.soundEnabled}
+              initialOpponentId={sparringOpponentId}
+              initialRoomCode={initialRoomCode}
+              onChangeBoardTheme={handleChangeBoardTheme}
+              onToggleSound={handleToggleSound}
+              onMatchFinished={handleMatchFinished}
+            />
+          )}
+
+          {activeTab === 'teachers' && (
+            <TeachersAcademyView
+              boardTheme={progress.boardTheme}
+              soundEnabled={progress.soundEnabled}
+              completedLessonIds={progress.completedLessonIds}
+              onCompleteLesson={handleCompleteLesson}
+              onStartSparring={handleStartSparring}
+            />
+          )}
+
+          {activeTab === 'puzzles' && (
+            <PuzzlesHubView
+              boardTheme={progress.boardTheme}
+              soundEnabled={progress.soundEnabled}
+              puzzleRating={progress.puzzleRating}
+              solvedPuzzleIds={progress.solvedPuzzleIds}
+              weeklySolvedIds={progress.weeklySolvedIds}
+              monthlySolvedIds={progress.monthlySolvedIds}
+              onSolvePuzzle={handleSolvePuzzle}
+            />
+          )}
+
+          {activeTab === 'club' && (
+            <ClubHubView
+              isAuthenticated={Boolean(user)}
+              authLoading={authLoading}
+              currentUid={user?.uid || null}
+              playerName={progress.displayName}
+              playerElo={progress.elo}
+              leaderboard={leaderboard}
+              friendships={friendships}
+              tournaments={tournaments}
+              tournamentsLoading={tournamentsLoading}
+              savedGames={savedGames}
+              savedGamesLoading={savedGamesLoading}
+              participantsByTournament={participantsByTournament}
+              announcements={announcements}
+              announcementsLoading={announcementsLoading}
+              onSignIn={handleSignIn}
+              onRefreshTournaments={() => {
+                loadTournamentsList();
+                loadAnnouncements();
+              }}
+              onCreateTournament={handleCreateTournament}
+              onLoadParticipants={handleLoadParticipants}
+              onJoinTournament={handleJoinTournament}
+              onLeaveTournament={handleLeaveTournament}
+              onTransitionTournament={handleTransitionTournament}
+              onSendFriendRequest={handleSendFriendRequest}
+              onAcceptFriendRequest={handleAcceptFriendRequest}
+              onRemoveFriendship={handleRemoveFriendship}
+              onOpenSavedGame={(game) => setReplaySource({ kind: 'saved', game })}
+              onDeleteSavedGame={handleDeleteSavedGame}
+            />
+          )}
+
+          {activeTab === 'leaderboard' && (
+            <LeaderboardView
+              isAuthenticated={Boolean(user)}
+              authLoading={authLoading}
+              currentUid={user?.uid || null}
+              progress={progress}
+              leaderboard={leaderboard}
+              leaderboardLoading={leaderboardLoading}
+              leaderboardError={leaderboardError}
+              matchHistory={matchHistory}
+              friendships={friendships}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onSaveDisplayName={handleSaveDisplayName}
+              onSendFriendRequest={handleSendFriendRequest}
+              onAcceptFriendRequest={handleAcceptFriendRequest}
+              onOpenMatchReplay={handleOpenMatchReplay}
+            />
+          )}
+
+          {activeTab === 'admin' && user && isAdmin && (
+            <AdminPanelView
+              currentUid={user.uid}
+              isRootOwner={isRootOwner}
+              loading={adminLoading}
+              leaderboard={leaderboard}
+              tournaments={tournaments}
+              participantsByTournament={participantsByTournament}
+              admins={adminRoles}
+              bannedUsers={bannedUsers}
+              announcements={announcements}
+              logs={adminLogs}
+              onRefresh={loadAdminDashboard}
+              onUpdatePlayer={handleAdminUpdatePlayer}
+              onBanUser={handleAdminBanUser}
+              onUnbanUser={handleAdminUnbanUser}
+              onGrantAdmin={handleRootGrantAdmin}
+              onRevokeAdmin={handleRootRevokeAdmin}
+              onLoadParticipants={handleLoadParticipants}
+              onSetTournamentStatus={handleAdminSetTournamentStatus}
+              onDeleteTournament={handleAdminDeleteTournament}
+              onRemoveParticipant={handleAdminRemoveParticipant}
+              onCreateAnnouncement={handleAdminCreateAnnouncement}
+              onUpdateAnnouncement={handleAdminUpdateAnnouncement}
+              onPublishStarterNews={handleAdminPublishStarterNews}
+              onToggleAnnouncementPin={handleAdminToggleAnnouncementPin}
+              onDeleteAnnouncement={handleAdminDeleteAnnouncement}
+            />
+          )}
+        </div>
+      </main>
+
+      {/* Mobile Android Bottom Thumb Navigation */}
+      <nav
+        aria-label="Основная навигация"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0E141B]/95 backdrop-blur-md border-t border-slate-800 pb-safe"
+      >
+        <div className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} h-16 items-center`}>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                  active ? 'text-[#D4A853]' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[11px] font-medium leading-none">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <MatchReplayModal
+        source={replaySource}
+        boardTheme={progress.boardTheme}
+        isAuthenticated={Boolean(user)}
+        alreadySavedMatchIds={alreadySavedMatchIds}
+        onClose={() => setReplaySource(null)}
+        onSaveMatchToArchive={handleSaveMatchToArchive}
+        onUpdateSavedNotes={handleUpdateSavedNotes}
+        onDeleteSavedGame={handleDeleteSavedGame}
+      />
+
+      <OfflineIndicator />
+    </div>
+  );
+}

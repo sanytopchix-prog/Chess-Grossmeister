@@ -1,0 +1,41 @@
+{
+  "appId": "ru.grossmeister.chess",
+  "productName": "Grossmeister Chess",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "desktop/**/*",
+    "dist/grossmeister-offline.html",
+    "public/pwa-512x512.png",
+    "favicon.ico",
+    "package.json"
+  ],
+  "extraMetadata": {
+    "main": "desktop/main.cjs"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "favicon.ico"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Гроссмейстер",
+    "artifactName": "Grossmeister-Setup-${version}.exe"
+  },
+  "portable": {
+    "artifactName": "Grossmeister-Portable-${version}.exe"
+  }
+}
