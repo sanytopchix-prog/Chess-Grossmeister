@@ -149,6 +149,15 @@ export async function ensureUserCloudProfile(user: User, localProgress: UserProg
         cloudProgress.wins = Number(lbData.wins ?? 0);
         cloudProgress.losses = Number(lbData.losses ?? 0);
         cloudProgress.draws = Number(lbData.draws ?? 0);
+        if (typeof lbData.displayName === 'string' && lbData.displayName.trim().length >= 2) {
+          cloudProgress.displayName = sanitizeDisplayName(lbData.displayName);
+        }
+        if (typeof lbData.elo === 'number') {
+          cloudProgress.elo = clampRating(lbData.elo);
+        }
+        if (typeof lbData.puzzleRating === 'number') {
+          cloudProgress.puzzleRating = clampRating(lbData.puzzleRating);
+        }
       } else {
         await setDoc(doc(db, 'leaderboard', user.uid), {
           uid: user.uid,

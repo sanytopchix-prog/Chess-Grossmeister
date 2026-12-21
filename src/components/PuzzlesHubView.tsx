@@ -251,6 +251,7 @@ export const PuzzlesHubView: React.FC<Props> = ({
             interactive={status.state !== 'solved'}
             allowedColor={sideToMove}
             lastMove={lastMove}
+            outcome={status.state === 'solved' ? 'win' : null}
             highlightSquares={hintHighlight}
             onMove={handleMove}
           />
@@ -278,19 +279,20 @@ export const PuzzlesHubView: React.FC<Props> = ({
             </div>
 
             <div
-              className={`p-3.5 rounded-xl border text-sm leading-relaxed ${
+              key={`${activePuzzle.id}-${status.state}-${status.message}`}
+              className={`p-3.5 rounded-xl border text-sm leading-relaxed transition-colors duration-200 ${
                 status.state === 'solved'
-                  ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-200'
+                  ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-200 animate-subpanel-in'
                   : status.state === 'wrong'
-                    ? 'bg-rose-950/50 border-rose-700/50 text-rose-200'
-                    : 'bg-[#0E141B] border-slate-800 text-slate-200'
+                    ? 'bg-rose-950/50 border-rose-700/50 text-rose-200 animate-subtle-shake'
+                    : 'bg-[#0E141B] border-slate-800 text-slate-200 animate-subpanel-in'
               }`}
             >
               {status.message}
             </div>
 
             {showHint && status.state !== 'solved' && (
-              <p className="text-xs text-sky-300 bg-sky-950/40 border border-sky-700/40 rounded-xl p-3">
+              <p className="text-xs text-sky-300 bg-sky-950/40 border border-sky-700/40 rounded-xl p-3 animate-subpanel-in">
                 Подсказка: {activePuzzle.hint}
               </p>
             )}
@@ -300,7 +302,7 @@ export const PuzzlesHubView: React.FC<Props> = ({
                 type="button"
                 onClick={() => setShowHint(true)}
                 disabled={status.state === 'solved'}
-                className="min-h-[44px] flex-1 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 disabled:opacity-40 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="min-h-[44px] flex-1 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 disabled:opacity-40 text-xs font-semibold flex items-center justify-center gap-1.5 ui-press cursor-pointer"
               >
                 <Lightbulb className="w-4 h-4" />
                 <span>Подсказка</span>
@@ -309,7 +311,7 @@ export const PuzzlesHubView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => loadPuzzle(activePuzzle)}
-                className="min-h-[44px] px-4 rounded-xl bg-[#0E141B] border border-slate-700 text-slate-200 hover:border-slate-500 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl bg-[#0E141B] border border-slate-700 text-slate-200 hover:border-slate-500 text-xs font-semibold flex items-center justify-center gap-1.5 ui-press cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>Сброс</span>
@@ -318,7 +320,7 @@ export const PuzzlesHubView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handleNextPuzzle}
-                className="min-h-[44px] px-4 rounded-xl bg-[#D4A853] text-[#0E141B] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl bg-[#D4A853] text-[#0E141B] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-1.5 ui-press cursor-pointer"
               >
                 <span>Следующая</span>
                 <ArrowRight className="w-4 h-4" />

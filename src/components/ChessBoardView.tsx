@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, Color, PieceSymbol, Square } from 'chess.js';
 import type { BoardTheme } from '../types/chess';
+import type { OutcomeKind } from '../utils/outcomeEffects';
 import {
   BoardPiece,
   parseFenPieces,
@@ -17,6 +18,7 @@ interface Props {
   allowedColor?: Color | 'both';
   lastMove?: { from: string; to: string } | null;
   highlightSquares?: { from?: string; to?: string } | null;
+  outcome?: OutcomeKind | null;
   onMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean | void;
 }
 
@@ -64,6 +66,7 @@ export const ChessBoardView: React.FC<Props> = ({
   allowedColor = 'both',
   lastMove = null,
   highlightSquares = null,
+  outcome = null,
   onMove,
 }) => {
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
@@ -280,7 +283,15 @@ export const ChessBoardView: React.FC<Props> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
-        className="relative aspect-square w-full rounded-xl overflow-hidden shadow-[0_18px_45px_rgba(0,0,0,0.45)] border-2 border-[#253140] touch-none"
+        className={`relative aspect-square w-full rounded-xl overflow-hidden shadow-[0_18px_45px_rgba(0,0,0,0.45)] border-2 touch-none transition-[border-color,box-shadow] duration-500 ${
+          outcome === 'win'
+            ? 'board-outcome-win border-[#D4A853]/70'
+            : outcome === 'loss'
+              ? 'board-outcome-loss border-rose-700/60'
+              : outcome === 'draw'
+                ? 'border-slate-400/60'
+                : 'border-[#253140]'
+        }`}
       >
         {/* Board Squares Grid */}
         <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
@@ -403,7 +414,12 @@ export const ChessBoardView: React.FC<Props> = ({
                       : 'z-10 chess-piece-glide'
                 }`}
               >
-                <div className="w-[86%] h-[86%] flex items-center justify-center">
+                <div
+                  key={isLastMoved && lastMove ? `${lastMove.from}-${lastMove.to}` : 'idle'}
+                  className={`w-[86%] h-[86%] flex items-center justify-center ${
+                    isLastMoved && !isBeingDragged ? 'animate-piece-settle' : ''
+                  }`}
+                >
                   <ChessPieceSvg type={piece.type} color={piece.color} />
                 </div>
               </div>

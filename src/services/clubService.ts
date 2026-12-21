@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -88,13 +89,23 @@ export async function sendFriendRequest(params: {
   const friendshipId = buildFriendshipId(params.requesterUid, params.recipientUid);
   const path = `friendships/${friendshipId}`;
   try {
+    const [reqSnap, recSnap] = await Promise.all([
+      getDoc(doc(db, 'leaderboard', params.requesterUid)),
+      getDoc(doc(db, 'leaderboard', params.recipientUid)),
+    ]);
+    const requesterName = reqSnap.exists()
+      ? String(reqSnap.data().displayName || sanitizeDisplayName(params.requesterName))
+      : sanitizeDisplayName(params.requesterName);
+    const recipientName = recSnap.exists()
+      ? String(recSnap.data().displayName || sanitizeDisplayName(params.recipientName))
+      : sanitizeDisplayName(params.recipientName);
     await setDoc(doc(db, 'friendships', friendshipId), {
       friendshipId,
       users,
       requesterUid: params.requesterUid,
       recipientUid: params.recipientUid,
-      requesterName: sanitizeDisplayName(params.requesterName),
-      recipientName: sanitizeDisplayName(params.recipientName),
+      requesterName,
+      recipientName,
       status: 'pending',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -180,12 +191,17 @@ export async function createTournament(params: {
   const s = checked.sanitized;
   const path = `tournaments/${tournamentId}`;
   try {
+    const lbSnap = await getDoc(doc(db, 'leaderboard', params.creatorUid));
+    if (!lbSnap.exists()) {
+      throw new Error('Профиль клуба ещё не создан. Обновите страницу и повторите попытку.');
+    }
+    const creatorName = String(lbSnap.data().displayName || sanitizeDisplayName(params.creatorName));
     await setDoc(doc(db, 'tournaments', tournamentId), {
       tournamentId,
       title: s.title,
       description: s.description,
       creatorUid: params.creatorUid,
-      creatorName: sanitizeDisplayName(params.creatorName),
+      creatorName,
       timeControl: s.timeControl,
       format: s.format,
       maxPlayers: s.maxPlayers,
@@ -196,6 +212,9 @@ export async function createTournament(params: {
     });
     return tournamentId;
   } catch (error) {
+    if (error instanceof Error && error.message.includes('Профиль клуба ещё не создан')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -245,13 +264,23 @@ export async function joinTournament(params: {
 }): Promise<void> {
   const path = `tournaments/${params.tournamentId}/participants/${params.uid}`;
   try {
+    const lbSnap = await getDoc(doc(db, 'leaderboard', params.uid));
+    if (!lbSnap.exists()) {
+      throw new Error('Профиль клуба ещё не создан. Откройте «Рейтинг» и повторите попытку.');
+    }
+    const lbData = lbSnap.data();
+    const displayName = String(lbData.displayName || sanitizeDisplayName(params.displayName));
+    const elo = clampRating(Number(lbData.elo ?? params.elo));
     await setDoc(doc(db, 'tournaments', params.tournamentId, 'participants', params.uid), {
       uid: params.uid,
-      displayName: sanitizeDisplayName(params.displayName),
-      elo: clampRating(params.elo),
+      displayName,
+      elo,
       joinedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (error instanceof Error && error.message.includes('Профиль клуба ещё не создан')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }

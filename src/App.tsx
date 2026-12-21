@@ -807,7 +807,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 cursor-pointer ${
+                  className={`py-1 ui-press whitespace-nowrap shrink-0 border-b-2 cursor-pointer ${
                     active
                       ? 'text-[#D4A853] border-[#D4A853]'
                       : 'text-slate-300 border-transparent hover:text-white hover:border-slate-600'
@@ -825,7 +825,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('leaderboard')}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-[#161F29] border border-slate-700 hover:border-[#D4A853] text-xs font-semibold text-white transition whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-[#161F29] border border-slate-700 hover:border-[#D4A853] text-xs font-semibold text-white ui-press whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span className="font-mono-tabular text-[#D4A853]">{progress.elo}</span> · {progress.displayName}
               </button>
@@ -834,7 +834,7 @@ export default function App() {
                 type="button"
                 disabled={!authReady || authLoading}
                 onClick={handleSignIn}
-                className="min-h-[40px] px-4 py-1.5 rounded-lg bg-[#D4A853] text-[#0E141B] hover:brightness-110 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[40px] px-4 py-1.5 rounded-lg bg-[#D4A853] text-[#0E141B] hover:brightness-110 text-xs font-semibold ui-press whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Войти в клуб
               </button>
@@ -993,10 +993,16 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                className={`relative min-h-[44px] h-full flex flex-col items-center justify-center gap-1 ui-press cursor-pointer ${
                   active ? 'text-[#D4A853]' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
+                <span
+                  aria-hidden="true"
+                  className={`w-6 h-0.5 rounded-full bg-[#D4A853] absolute top-1 transition-all duration-200 ${
+                    active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'
+                  }`}
+                />
                 <Icon className="w-5 h-5" />
                 <span className="text-[11px] font-medium leading-none">{item.label}</span>
               </button>

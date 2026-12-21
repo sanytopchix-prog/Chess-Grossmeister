@@ -71,6 +71,23 @@ function getDefaultDate(): string {
   return d.toISOString().slice(0, 10);
 }
 
+function formatClubError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : '';
+  if (!raw) return fallback;
+  if (raw.startsWith('{') && raw.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error && /permission/i.test(parsed.error)) {
+        return 'Недостаточно прав для действия. Обновите страницу или проверьте, что профиль клуба синхронизирован.';
+      }
+      if (parsed.error) return parsed.error;
+    } catch {
+      // fall through
+    }
+  }
+  return raw;
+}
+
 export const ClubHubView: React.FC<Props> = ({
   isAuthenticated,
   authLoading,
@@ -137,7 +154,7 @@ export const ClubHubView: React.FC<Props> = ({
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Не удалось создать турнир.',
+        text: formatClubError(err, 'Не удалось создать турнир.'),
       });
     } finally {
       setBusyAction(null);
@@ -201,7 +218,7 @@ export const ClubHubView: React.FC<Props> = ({
                   setSection(tab.id);
                   setFeedback(null);
                 }}
-                className={`min-h-[40px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[40px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold ui-press whitespace-nowrap shrink-0 cursor-pointer ${
                   active ? 'bg-[#D4A853] text-[#0E141B]' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -236,22 +253,24 @@ export const ClubHubView: React.FC<Props> = ({
 
       {/* === NEWS === */}
       {section === 'news' && (
-        <ClubNewsSection
-          announcements={announcements}
-          loading={announcementsLoading}
-          onRefresh={onRefreshTournaments}
-        />
+        <div key="news" className="animate-subpanel-in">
+          <ClubNewsSection
+            announcements={announcements}
+            loading={announcementsLoading}
+            onRefresh={onRefreshTournaments}
+          />
+        </div>
       )}
 
       {feedback && (
         <div
-          className={`px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+          className={`px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-3 animate-subpanel-in ${
             feedback.kind === 'ok'
               ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-200'
               : 'bg-rose-950/50 border-rose-700/50 text-rose-200'
           }`}
         >
-          <span>{feedback.text}</span>
+          <span className="break-words min-w-0">{feedback.text}</span>
           <button
             type="button"
             onClick={() => setFeedback(null)}
@@ -264,7 +283,7 @@ export const ClubHubView: React.FC<Props> = ({
 
       {/* === TOURNAMENTS === */}
       {section === 'tournaments' && (
-        <div className="space-y-4">
+        <div key="tournaments" className="space-y-4 animate-subpanel-in">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-slate-300">
               Открытых и прошедших турниров: <span className="font-mono-tabular text-white font-semibold">{tournaments.length}</span>
@@ -500,7 +519,7 @@ export const ClubHubView: React.FC<Props> = ({
                             } catch (err) {
                               setFeedback({
                                 kind: 'err',
-                                text: err instanceof Error ? err.message : 'Ошибка отмены участия.',
+                                text: formatClubError(err, 'Ошибка отмены участия.'),
                               });
                             } finally {
                               setBusyAction(null);
@@ -525,7 +544,7 @@ export const ClubHubView: React.FC<Props> = ({
                             } catch (err) {
                               setFeedback({
                                 kind: 'err',
-                                text: err instanceof Error ? err.message : 'Не удалось записаться.',
+                                text: formatClubError(err, 'Не удалось записаться.'),
                               });
                             } finally {
                               setBusyAction(null);
@@ -553,7 +572,7 @@ export const ClubHubView: React.FC<Props> = ({
                             } catch (err) {
                               setFeedback({
                                 kind: 'err',
-                                text: err instanceof Error ? err.message : 'Ошибка обновления статуса.',
+                                text: formatClubError(err, 'Ошибка обновления статуса.'),
                               });
                             } finally {
                               setBusyAction(null);
@@ -577,7 +596,7 @@ export const ClubHubView: React.FC<Props> = ({
                             } catch (err) {
                               setFeedback({
                                 kind: 'err',
-                                text: err instanceof Error ? err.message : 'Ошибка завершения.',
+                                text: formatClubError(err, 'Ошибка завершения.'),
                               });
                             } finally {
                               setBusyAction(null);
@@ -623,7 +642,7 @@ export const ClubHubView: React.FC<Props> = ({
 
       {/* === FRIENDS === */}
       {section === 'friends' && (
-        <>
+        <div key="friends" className="animate-subpanel-in">
           {!isAuthenticated ? (
             <div className="bg-[#161F29] border border-slate-800 rounded-2xl p-8 text-center space-y-3">
               <Users className="w-10 h-10 text-slate-600 mx-auto" />
@@ -802,12 +821,12 @@ export const ClubHubView: React.FC<Props> = ({
               </aside>
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* === SAVED GAMES ARCHIVE === */}
       {section === 'archive' && (
-        <>
+        <div key="archive" className="animate-subpanel-in">
           {!isAuthenticated ? (
             <div className="bg-[#161F29] border border-slate-800 rounded-2xl p-8 text-center space-y-3">
               <Bookmark className="w-10 h-10 text-slate-600 mx-auto" />
@@ -874,7 +893,7 @@ export const ClubHubView: React.FC<Props> = ({
               ))}
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   );

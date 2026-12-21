@@ -39,7 +39,7 @@ function playTone(freq: number, duration: number, type: OscillatorType, volume: 
 }
 
 export function playChessSound(
-  kind: 'move' | 'capture' | 'check' | 'win' | 'lose' | 'puzzle_ok' | 'puzzle_fail',
+  kind: 'move' | 'capture' | 'check' | 'win' | 'lose' | 'draw' | 'puzzle_ok' | 'puzzle_fail',
   enabled: boolean
 ) {
   if (!enabled) return;
@@ -58,6 +58,10 @@ export function playChessSound(
       playTone(523.25, 0.12, 'triangle', 0.12);
       setTimeout(() => playTone(659.25, 0.14, 'triangle', 0.12), 90);
       setTimeout(() => playTone(783.99, 0.22, 'triangle', 0.13), 180);
+      break;
+    case 'draw':
+      playTone(392.0, 0.18, 'sine', 0.09);
+      setTimeout(() => playTone(523.25, 0.24, 'sine', 0.08), 110);
       break;
     case 'lose':
     case 'puzzle_fail':

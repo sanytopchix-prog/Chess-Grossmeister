@@ -17,8 +17,10 @@ import { BOTS, TEACHERS } from '../data/opponents';
 import { analyzeCoachHint, selectBotMove } from '../engine/chessAI';
 import { useOnlineChess } from '../hooks/useOnlineChess';
 import type { BoardTheme, BotProfile, CoachHint, TeacherProfile, TimeControlId } from '../types/chess';
+import type { OutcomeKind } from '../utils/outcomeEffects';
 import { playChessSound } from '../utils/sound';
 import { ChessBoardView } from './ChessBoardView';
+import { GameOutcomeOverlay } from './GameOutcomeOverlay';
 import { OnlineLobbyControls } from './OnlineArenaPanel';
 import { OnlineMatchSidebar } from './OnlineMatchSidebar';
 
@@ -93,8 +95,10 @@ export const PlayArenaView: React.FC<Props> = ({
   const [isBotThinking, setIsBotThinking] = useState(false);
   const [coachHint, setCoachHint] = useState<CoachHint | null>(null);
   const [gameOverInfo, setGameOverInfo] = useState<{
+    kind: OutcomeKind;
     title: string;
     subtitle: string;
+    scoreLabel?: string;
     eloDelta: number | null;
   } | null>(null);
 
@@ -174,6 +178,7 @@ export const PlayArenaView: React.FC<Props> = ({
 
         if (myResult === 'win') playChessSound('win', soundEnabled);
         else if (myResult === 'loss') playChessSound('lose', soundEnabled);
+        else playChessSound('draw', soundEnabled);
 
         const opp = gs.yourColor === 'w' ? gs.black : gs.white;
         const delta = onMatchFinished({
@@ -242,13 +247,14 @@ export const PlayArenaView: React.FC<Props> = ({
   );
 
   const finalizeGame = useCallback(
-    (result: 'win' | 'loss' | 'draw', title: string, subtitle: string) => {
+    (result: 'win' | 'loss' | 'draw', title: string, subtitle: string, scoreLabel?: string) => {
       if (matchReportedRef.current) return;
       matchReportedRef.current = true;
       setIsBotThinking(false);
 
       if (result === 'win') playChessSound('win', soundEnabled);
       else if (result === 'loss') playChessSound('lose', soundEnabled);
+      else playChessSound('draw', soundEnabled);
 
       let eloDelta: number | null = null;
       if (playMode === 'bot' || playMode === 'teacher') {
@@ -263,7 +269,7 @@ export const PlayArenaView: React.FC<Props> = ({
           pgn: chessRef.current.pgn(),
         });
       }
-      setGameOverInfo({ title, subtitle, eloDelta });
+      setGameOverInfo({ kind: result, title, subtitle, scoreLabel, eloDelta });
     },
     [currentOpponent, onMatchFinished, playMode, playerColor, soundEnabled]
   );
@@ -276,9 +282,10 @@ export const PlayArenaView: React.FC<Props> = ({
       const winnerColor: Color = c.turn() === 'w' ? 'b' : 'w';
       if (playMode === 'local') {
         finalizeGame(
-          'draw',
+          'win',
           winnerColor === 'w' ? 'Победа белых!' : 'Победа чёрных!',
-          'Мат на доске.'
+          'Мат на доске.',
+          winnerColor === 'w' ? '1 — 0 · Триумф' : '0 — 1 · Триумф'
         );
       } else {
         const playerWon = winnerColor === playerColor;
@@ -363,9 +370,10 @@ export const PlayArenaView: React.FC<Props> = ({
           if (prev <= 1) {
             const playerLost = playMode !== 'local' && playerColor === 'w';
             finalizeGame(
-              playMode === 'local' ? 'draw' : playerLost ? 'loss' : 'win',
+              playMode === 'local' ? 'win' : playerLost ? 'loss' : 'win',
               playMode === 'local' ? 'Победа чёрных по времени' : playerLost ? 'Время истекло' : 'Победа по времени!',
-              'Флаг упал у белых.'
+              'Флаг упал у белых.',
+              playMode === 'local' ? '0 — 1 · Триумф' : undefined
             );
             return 0;
           }
@@ -377,9 +385,10 @@ export const PlayArenaView: React.FC<Props> = ({
           if (prev <= 1) {
             const playerLost = playMode !== 'local' && playerColor === 'b';
             finalizeGame(
-              playMode === 'local' ? 'draw' : playerLost ? 'loss' : 'win',
+              playMode === 'local' ? 'win' : playerLost ? 'loss' : 'win',
               playMode === 'local' ? 'Победа белых по времени' : playerLost ? 'Время истекло' : 'Победа по времени!',
-              'Флаг упал у чёрных.'
+              'Флаг упал у чёрных.',
+              playMode === 'local' ? '1 — 0 · Триумф' : undefined
             );
             return 0;
           }
@@ -456,9 +465,10 @@ export const PlayArenaView: React.FC<Props> = ({
     if (playMode === 'local') {
       const turn = chessRef.current.turn();
       finalizeGame(
-        'draw',
-        turn === 'w' ? 'Белые сдались' : 'Чёрные сдались',
-        'Партия завершена досрочно.'
+        'win',
+        turn === 'w' ? 'Победа чёрных' : 'Победа белых',
+        turn === 'w' ? 'Белые сдались.' : 'Чёрные сдались.',
+        turn === 'w' ? '0 — 1 · Триумф' : '1 — 0 · Триумф'
       );
     } else {
       finalizeGame('loss', 'Вы сдались', `Победа присуждена сопернику ${currentOpponent.name}.`);
@@ -836,82 +846,71 @@ export const PlayArenaView: React.FC<Props> = ({
               interactive={boardInteractive}
               allowedColor={allowedColor}
               lastMove={activeLastMove}
+              outcome={
+                isOnlineActive
+                  ? onlineGs?.status === 'finished' && onlineGs.result
+                    ? onlineGs.result.winner === 'draw'
+                      ? 'draw'
+                      : onlineGs.result.winner === onlineGs.yourColor
+                        ? 'win'
+                        : 'loss'
+                    : null
+                  : gameOverInfo?.kind || null
+              }
               highlightSquares={playMode !== 'online' && coachHint ? { from: coachHint.from, to: coachHint.to } : null}
               onMove={handlePlayerMove}
             />
 
             {/* End-of-game Overlay (AI / Local) */}
             {!isOnlineActive && gameOverInfo && (
-              <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs rounded-xl max-w-[540px] mx-auto">
-                <div className="w-full max-w-xs bg-[#161F29] border border-slate-700 rounded-2xl p-6 text-center shadow-2xl space-y-3 animate-modal-in">
-                  <h2 className="font-display text-2xl font-bold text-white">{gameOverInfo.title}</h2>
-                  <p className="text-sm text-slate-300">{gameOverInfo.subtitle}</p>
-                  {gameOverInfo.eloDelta !== null && (
-                    <p
-                      className={`font-mono-tabular text-lg font-bold ${
-                        gameOverInfo.eloDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {gameOverInfo.eloDelta >= 0 ? `+${gameOverInfo.eloDelta}` : gameOverInfo.eloDelta} ELO
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => startNewGame()}
-                    className="w-full min-h-[44px] mt-2 rounded-xl bg-[#D4A853] text-[#0E141B] font-semibold text-sm hover:brightness-110 active:scale-[0.98] transition-all duration-150 cursor-pointer"
-                  >
-                    Сыграть снова
-                  </button>
-                </div>
-              </div>
+              <GameOutcomeOverlay
+                kind={gameOverInfo.kind}
+                title={gameOverInfo.title}
+                subtitle={gameOverInfo.subtitle}
+                scoreLabel={gameOverInfo.scoreLabel}
+                eloDelta={gameOverInfo.eloDelta}
+                primaryLabel="Сыграть снова"
+                onPrimaryAction={() => startNewGame()}
+              />
             )}
 
             {/* End-of-game Overlay (Online Multiplayer) */}
             {isOnlineActive && onlineGs && onlineGs.status === 'finished' && onlineGs.result && (
-              <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs rounded-xl max-w-[540px] mx-auto">
-                <div className="w-full max-w-xs bg-[#161F29] border border-slate-700 rounded-2xl p-6 text-center shadow-2xl space-y-3 animate-modal-in">
-                  <h2 className="font-display text-2xl font-bold text-white">
-                    {onlineGs.result.winner === 'draw'
-                      ? 'Ничья'
-                      : onlineGs.result.winner === onlineGs.yourColor
-                        ? 'Победа!'
-                        : 'Поражение'}
-                  </h2>
-                  <p className="text-sm text-slate-300">{onlineGs.result.reason}</p>
-                  {onlineEloDelta !== null && (
-                    <p
-                      className={`font-mono-tabular text-lg font-bold ${
-                        onlineEloDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {onlineEloDelta >= 0 ? `+${onlineEloDelta}` : onlineEloDelta} ELO
-                    </p>
-                  )}
-                  <div className="space-y-2 pt-1">
-                    {onlineGs.white && onlineGs.black && (
-                      <button
-                        type="button"
-                        disabled={onlineGs.rematchOfferedBy === onlineGs.yourColor}
-                        onClick={online.requestRematch}
-                        className="w-full min-h-[44px] rounded-xl bg-[#D4A853] text-[#0E141B] font-semibold text-sm hover:brightness-110 active:scale-[0.98] disabled:opacity-60 transition-all duration-150 cursor-pointer"
-                      >
-                        {onlineGs.rematchOfferedBy === onlineGs.yourColor
-                          ? 'Ожидание ответа соперника...'
-                          : onlineGs.rematchOfferedBy
-                            ? 'Принять реванш'
-                            : 'Предложить реванш'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={online.leaveRoom}
-                      className="w-full min-h-[42px] rounded-xl bg-[#0E141B] border border-slate-700 text-slate-200 hover:border-slate-500 font-semibold text-xs transition cursor-pointer"
-                    >
-                      Вернуться в лобби
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <GameOutcomeOverlay
+                kind={
+                  onlineGs.result.winner === 'draw'
+                    ? 'draw'
+                    : onlineGs.result.winner === onlineGs.yourColor
+                      ? 'win'
+                      : 'loss'
+                }
+                title={
+                  onlineGs.result.winner === 'draw'
+                    ? 'Ничья'
+                    : onlineGs.result.winner === onlineGs.yourColor
+                      ? 'Победа!'
+                      : 'Поражение'
+                }
+                subtitle={onlineGs.result.reason}
+                eloDelta={onlineEloDelta}
+                primaryLabel={
+                  onlineGs.white && onlineGs.black
+                    ? onlineGs.rematchOfferedBy === onlineGs.yourColor
+                      ? 'Ожидание ответа соперника...'
+                      : onlineGs.rematchOfferedBy
+                        ? 'Принять реванш'
+                        : 'Предложить реванш'
+                    : 'Вернуться в лобби'
+                }
+                primaryDisabled={
+                  Boolean(onlineGs.white && onlineGs.black && onlineGs.rematchOfferedBy === onlineGs.yourColor)
+                }
+                onPrimaryAction={
+                  onlineGs.white && onlineGs.black ? online.requestRematch : online.leaveRoom
+                }
+                secondaryLabel={onlineGs.white && onlineGs.black ? 'Вернуться в лобби' : undefined}
+                onSecondaryAction={onlineGs.white && onlineGs.black ? online.leaveRoom : undefined}
+              />
             )}
           </div>
 
