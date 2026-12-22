@@ -51,7 +51,7 @@ export interface ChessLesson {
   steps: LessonStep[];
 }
 
-export type PuzzleBucket = 'standard' | 'weekly' | 'monthly';
+export type PuzzleBucket = 'daily' | 'standard' | 'weekly' | 'monthly';
 
 export interface ChessPuzzle {
   id: string;

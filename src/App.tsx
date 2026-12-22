@@ -457,9 +457,14 @@ export default function App() {
   const handleSolvePuzzle = useCallback(
     (puzzle: ChessPuzzle) => {
       const normalized = normalizePeriods(progress);
-      const alreadySolved = normalized.solvedPuzzleIds.includes(puzzle.id);
+      const alreadySolved =
+        puzzle.bucket === 'weekly'
+          ? normalized.weeklySolvedIds.includes(puzzle.id)
+          : puzzle.bucket === 'monthly'
+            ? normalized.monthlySolvedIds.includes(puzzle.id)
+            : normalized.solvedPuzzleIds.includes(puzzle.id);
 
-      const solvedPuzzleIds = alreadySolved
+      const solvedPuzzleIds = normalized.solvedPuzzleIds.includes(puzzle.id)
         ? normalized.solvedPuzzleIds
         : [puzzle.id, ...normalized.solvedPuzzleIds].slice(0, 200);
 
@@ -473,7 +478,14 @@ export default function App() {
           ? [puzzle.id, ...normalized.monthlySolvedIds].slice(0, 50)
           : normalized.monthlySolvedIds;
 
-      const bonus = puzzle.bucket === 'monthly' ? 25 : puzzle.bucket === 'weekly' ? 18 : 12;
+      const bonus =
+        puzzle.bucket === 'monthly'
+          ? 25
+          : puzzle.bucket === 'weekly'
+            ? 18
+            : puzzle.bucket === 'daily'
+              ? 15
+              : 12;
       const nextPuzzleRating = alreadySolved
         ? normalized.puzzleRating
         : clampRating(normalized.puzzleRating + bonus);

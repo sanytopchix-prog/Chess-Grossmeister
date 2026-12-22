@@ -12,15 +12,25 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { BOTS, TEACHERS } from '../data/opponents';
 import { analyzeCoachHint, selectBotMove } from '../engine/chessAI';
 import { useOnlineChess } from '../hooks/useOnlineChess';
 import type { BoardTheme, BotProfile, CoachHint, TeacherProfile, TimeControlId } from '../types/chess';
+import {
+  INITIAL_LOCAL_CHEAT_STATE,
+  isLocalCheatsAllowed,
+  promotePlayerPawnToQueen,
+  removeStrongestEnemyPiece,
+  spawnExtraQueen,
+  type LocalCheatState,
+} from '../utils/localCheats';
 import type { OutcomeKind } from '../utils/outcomeEffects';
 import { playChessSound } from '../utils/sound';
 import { ChessBoardView } from './ChessBoardView';
 import { GameOutcomeOverlay } from './GameOutcomeOverlay';
+import { LocalCheatsPanel } from './LocalCheatsPanel';
 import { OnlineLobbyControls } from './OnlineArenaPanel';
 import { OnlineMatchSidebar } from './OnlineMatchSidebar';
 
@@ -107,6 +117,16 @@ export const PlayArenaView: React.FC<Props> = ({
 
   const [whiteTime, setWhiteTime] = useState<number | null>(600);
   const [blackTime, setBlackTime] = useState<number | null>(600);
+
+  // Local APK-only cheats (never active online, never affects ELO/cloud)
+  const [cheatsOpen, setCheatsOpen] = useState(false);
+  const [cheatState, setCheatState] = useState<LocalCheatState>(INITIAL_LOCAL_CHEAT_STATE);
+  const [cheatUsedInMatch, setCheatUsedInMatch] = useState(false);
+  const [cheatNotice, setCheatNotice] = useState<string | null>(null);
+  const cheatUsedRef = useRef<boolean>(false);
+
+  const cheatsAllowed =
+    typeof window !== 'undefined' && isLocalCheatsAllowed(window.location, playMode);
 
   const chessRef = useRef<Chess>(new Chess());
   const matchReportedRef = useRef<boolean>(false);
@@ -244,6 +264,9 @@ export const PlayArenaView: React.FC<Props> = ({
       setGameOverInfo(null);
       setOutcomeCardHidden(false);
       setIsBotThinking(false);
+      cheatUsedRef.current = false;
+      setCheatUsedInMatch(false);
+      setCheatNotice(null);
 
       if (overrideOppId) setSelectedOpponentId(overrideOppId);
     },
@@ -267,7 +290,8 @@ export const PlayArenaView: React.FC<Props> = ({
       else playChessSound('draw', soundEnabled);
 
       let eloDelta: number | null = null;
-      if (playMode === 'bot' || playMode === 'teacher') {
+      const isSandboxCheatMatch = cheatUsedRef.current;
+      if (!isSandboxCheatMatch && (playMode === 'bot' || playMode === 'teacher')) {
         eloDelta = onMatchFinished({
           opponentId: currentOpponent.id,
           opponentName: currentOpponent.name,
@@ -279,10 +303,14 @@ export const PlayArenaView: React.FC<Props> = ({
           pgn: chessRef.current.pgn(),
         });
       }
+      const displaySubtitle =
+        isSandboxCheatMatch && !subtitle.includes('песочница')
+          ? `${subtitle} · песочница (без ELO)`
+          : subtitle;
       setGameOverInfo({
         kind: result,
         title,
-        subtitle,
+        subtitle: displaySubtitle,
         scoreLabel: opts?.scoreLabel,
         eloDelta,
         winnerColor: opts?.winnerColor ?? null,
@@ -336,9 +364,20 @@ export const PlayArenaView: React.FC<Props> = ({
     return true;
   }, [currentOpponent.name, finalizeGame, playMode, playerColor]);
 
+  // Close local cheats immediately if switching to online mode
+  useEffect(() => {
+    if (!cheatsAllowed && cheatsOpen) {
+      setCheatsOpen(false);
+    }
+  }, [cheatsAllowed, cheatsOpen]);
+
   // Trigger bot move when it's AI's turn
   useEffect(() => {
     if (playMode === 'local' || playMode === 'online' || gameOverInfo) return;
+    if (cheatsAllowed && cheatState.freezeBot) {
+      setIsBotThinking(false);
+      return;
+    }
     const c = chessRef.current;
     if (c.isGameOver()) return;
     if (c.turn() === playerColor) return;
@@ -353,11 +392,11 @@ export const PlayArenaView: React.FC<Props> = ({
         return;
       }
 
-      const aiMove = selectBotMove(
-        activeChess.fen(),
-        currentOpponent.depth,
-        currentOpponent.mistakeChance
-      );
+      const botDepth = cheatsAllowed && cheatState.weakBot ? 1 : currentOpponent.depth;
+      const botMistake =
+        cheatsAllowed && cheatState.weakBot ? 0.95 : currentOpponent.mistakeChance;
+
+      const aiMove = selectBotMove(activeChess.fen(), botDepth, botMistake);
 
       if (aiMove) {
         activeChess.move(aiMove);
@@ -381,7 +420,18 @@ export const PlayArenaView: React.FC<Props> = ({
         botTimerRef.current = null;
       }
     };
-  }, [fen, playMode, playerColor, currentOpponent, gameOverInfo, soundEnabled, checkEndOfGame]);
+  }, [
+    fen,
+    playMode,
+    playerColor,
+    currentOpponent,
+    gameOverInfo,
+    soundEnabled,
+    checkEndOfGame,
+    cheatsAllowed,
+    cheatState.freezeBot,
+    cheatState.weakBot,
+  ]);
 
   // Local / AI chess clock tick
   useEffect(() => {
@@ -389,6 +439,7 @@ export const PlayArenaView: React.FC<Props> = ({
     const activeTurn = chessRef.current.turn();
     if (activeTurn === 'w' && whiteTime === null) return;
     if (activeTurn === 'b' && blackTime === null) return;
+    if (cheatsAllowed && cheatState.freezePlayerClock && activeTurn === playerColor) return;
 
     const timer = window.setInterval(() => {
       if (activeTurn === 'w') {
@@ -425,7 +476,18 @@ export const PlayArenaView: React.FC<Props> = ({
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [fen, gameOverInfo, moveList.length, whiteTime, blackTime, playMode, playerColor, finalizeGame]);
+  }, [
+    fen,
+    gameOverInfo,
+    moveList.length,
+    whiteTime,
+    blackTime,
+    playMode,
+    playerColor,
+    finalizeGame,
+    cheatsAllowed,
+    cheatState.freezePlayerClock,
+  ]);
 
   const handlePlayerMove = (from: Square, to: Square, promotion?: PieceSymbol): boolean => {
     if (playMode === 'online') {
@@ -506,6 +568,139 @@ export const PlayArenaView: React.FC<Props> = ({
         isCheckmate: false,
       });
     }
+  };
+
+  // --- Local APK-only cheat handlers (strictly blocked online & from ELO sync) ---
+  const markCheatUsed = (message: string) => {
+    cheatUsedRef.current = true;
+    setCheatUsedInMatch(true);
+    setCheatNotice(message);
+  };
+
+  const handleCheatAutoMove = () => {
+    if (!cheatsAllowed || gameOverInfo) return;
+    const c = chessRef.current;
+    if (c.isGameOver()) return;
+    const best = selectBotMove(c.fen(), 3, 0);
+    if (!best) {
+      setCheatNotice('Нет доступных ходов.');
+      return;
+    }
+    const move = c.move(best);
+    if (!move) return;
+    markCheatUsed(`Автоход: ${move.san}`);
+    setFen(c.fen());
+    setMoveList((prev) => [...prev, move.san]);
+    setLastMove({ from: move.from, to: move.to });
+    setCoachHint(null);
+    if (c.inCheck()) playChessSound('check', soundEnabled);
+    else if (move.captured) playChessSound('capture', soundEnabled);
+    else playChessSound('move', soundEnabled);
+    checkEndOfGame();
+  };
+
+  const handleCheatAddTime = () => {
+    if (!cheatsAllowed || gameOverInfo) return;
+    const targetColor = playMode === 'local' ? chessRef.current.turn() : playerColor;
+    if (targetColor === 'w') {
+      setWhiteTime((prev) => (prev === null ? 300 : prev + 300));
+    } else {
+      setBlackTime((prev) => (prev === null ? 300 : prev + 300));
+    }
+    markCheatUsed('Добавлено +5 минут.');
+  };
+
+  const handleCheatRemoveEnemyPiece = () => {
+    if (!cheatsAllowed || gameOverInfo) return;
+    const targetColor = playMode === 'local' ? chessRef.current.turn() : playerColor;
+    const res = removeStrongestEnemyPiece(chessRef.current.fen(), targetColor);
+    if (!res) {
+      setCheatNotice('Не удалось убрать фигуру без нарушения позиции.');
+      return;
+    }
+    chessRef.current.load(res.fen);
+    setFen(res.fen);
+    setLastMove(null);
+    setCoachHint(null);
+    setMoveList((prev) => [...prev, `[чит: -${res.square}]`]);
+    playChessSound('capture', soundEnabled);
+    markCheatUsed(`Убрана фигура соперника с ${res.square}.`);
+    checkEndOfGame();
+  };
+
+  const handleCheatPromotePawn = () => {
+    if (!cheatsAllowed || gameOverInfo) return;
+    const targetColor = playMode === 'local' ? chessRef.current.turn() : playerColor;
+    const res = promotePlayerPawnToQueen(chessRef.current.fen(), targetColor);
+    if (!res) {
+      setCheatNotice('Нет пешки для превращения в ферзя.');
+      return;
+    }
+    chessRef.current.load(res.fen);
+    setFen(res.fen);
+    setLastMove(null);
+    setCoachHint(null);
+    setMoveList((prev) => [...prev, `[чит: Q@${res.square}]`]);
+    playChessSound('move', soundEnabled);
+    markCheatUsed(`Пешка на ${res.square} превращена в ферзя.`);
+    checkEndOfGame();
+  };
+
+  const handleCheatSpawnQueen = () => {
+    if (!cheatsAllowed || gameOverInfo) return;
+    const targetColor = playMode === 'local' ? chessRef.current.turn() : playerColor;
+    const res = spawnExtraQueen(chessRef.current.fen(), targetColor);
+    if (!res) {
+      setCheatNotice('На доске нет подходящей свободной клетки.');
+      return;
+    }
+    chessRef.current.load(res.fen);
+    setFen(res.fen);
+    setLastMove(null);
+    setCoachHint(null);
+    setMoveList((prev) => [...prev, `[чит: +Q@${res.square}]`]);
+    playChessSound('move', soundEnabled);
+    markCheatUsed(`Добавлен ферзь на ${res.square}.`);
+    checkEndOfGame();
+  };
+
+  const handleCheatForceUndo = () => {
+    if (!cheatsAllowed || gameOverInfo) return;
+    const undone = chessRef.current.undo();
+    if (!undone) {
+      setCheatNotice('Нет ходов для отката (после правки фигур история сбрасывается).');
+      return;
+    }
+    setFen(chessRef.current.fen());
+    setMoveList(chessRef.current.history());
+    setLastMove(null);
+    setCoachHint(null);
+    markCheatUsed(`Отменён ход ${undone.san}.`);
+  };
+
+  const handleCheatInstantOutcome = (kind: 'win' | 'loss' | 'draw') => {
+    if (!cheatsAllowed || gameOverInfo) return;
+    markCheatUsed('Локальный результат песочницы.');
+    if (kind === 'draw') {
+      finalizeGame('draw', 'Ничья', 'Локальная песочница (без ELO)', {
+        scoreLabel: '½ — ½',
+        winnerColor: null,
+        isCheckmate: false,
+      });
+      return;
+    }
+    const enemyColor: Color = playerColor === 'w' ? 'b' : 'w';
+    const winnerColor: Color = kind === 'win' ? playerColor : enemyColor;
+    finalizeGame(
+      kind,
+      kind === 'win' ? 'Победа!' : 'Поражение',
+      'Локальная песочница (без ELO)',
+      {
+        scoreLabel: winnerColor === 'w' ? '1 — 0' : '0 — 1',
+        winnerColor,
+        isCheckmate: true,
+      }
+    );
   };
 
   // Determine active display state (Online vs Local/Bot)
@@ -1181,11 +1376,57 @@ export const PlayArenaView: React.FC<Props> = ({
             </div>
           )}
 
+          {/* APK-only Local Cheats Panel */}
+          {cheatsAllowed && cheatsOpen && (
+            <LocalCheatsPanel
+              cheatState={cheatState}
+              cheatUsedInMatch={cheatUsedInMatch}
+              isGameOver={Boolean(gameOverInfo)}
+              isLocalTwoPlayer={playMode === 'local'}
+              lastNotice={cheatNotice}
+              onToggleFreezeBot={() => {
+                markCheatUsed(cheatState.freezeBot ? 'Бот снова ходит.' : 'Бот поставлен на паузу.');
+                setCheatState((s) => ({ ...s, freezeBot: !s.freezeBot }));
+              }}
+              onToggleWeakBot={() => {
+                markCheatUsed(cheatState.weakBot ? 'Обычная сила бота.' : 'Бот играет слабо и ошибается.');
+                setCheatState((s) => ({ ...s, weakBot: !s.weakBot }));
+              }}
+              onToggleFreezeClock={() => {
+                markCheatUsed(cheatState.freezePlayerClock ? 'Таймер снова идёт.' : 'Ваш таймер заморожен.');
+                setCheatState((s) => ({ ...s, freezePlayerClock: !s.freezePlayerClock }));
+              }}
+              onAutoBestMove={handleCheatAutoMove}
+              onAddPlayerTime={handleCheatAddTime}
+              onRemoveEnemyPiece={handleCheatRemoveEnemyPiece}
+              onPromotePawn={handleCheatPromotePawn}
+              onSpawnQueen={handleCheatSpawnQueen}
+              onForceUndo={handleCheatForceUndo}
+              onInstantOutcome={handleCheatInstantOutcome}
+              onClose={() => setCheatsOpen(false)}
+            />
+          )}
+
           {/* Algebraic Move Notation */}
           <div className="bg-[#161F29] border border-slate-800 rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-white">Запись партии</h2>
               <div className="flex items-center gap-2">
+                {cheatsAllowed && (
+                  <button
+                    type="button"
+                    onClick={() => setCheatsOpen((o) => !o)}
+                    aria-pressed={cheatsOpen}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                      cheatsOpen
+                        ? 'bg-[#D4A853]/20 border-[#D4A853] text-[#F5D061]'
+                        : 'bg-[#0E141B] border-amber-500/35 text-amber-300 hover:bg-amber-500/10'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>Читы</span>
+                  </button>
+                )}
                 {!isOnlineActive && moveList.length > 0 && !gameOverInfo && (
                   <button
                     type="button"

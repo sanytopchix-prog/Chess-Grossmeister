@@ -1,15 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Chess, PieceSymbol, Square } from 'chess.js';
 import {
   ArrowRight,
   Calendar,
   CalendarDays,
   CheckCircle2,
+  Clock,
   Flame,
   Lightbulb,
   RotateCcw,
+  Sun,
 } from 'lucide-react';
-import { getCurrentWeekKey, getRussianMonthLabel, PUZZLES } from '../data/puzzles';
+import {
+  getCurrentDayKey,
+  getCurrentMonthKey,
+  getCurrentWeekKey,
+  getDailyPuzzle,
+  getMonthlyPuzzles,
+  getNextRotationCountdowns,
+  getRussianDayLabel,
+  getRussianMonthLabel,
+  getRussianWeekLabel,
+  getStandardPuzzles,
+  getWeeklyPuzzles,
+} from '../data/puzzles';
 import type { BoardTheme, ChessPuzzle, PuzzleBucket } from '../types/chess';
 import { playChessSound } from '../utils/sound';
 import { ChessBoardView } from './ChessBoardView';
@@ -33,10 +47,27 @@ export const PuzzlesHubView: React.FC<Props> = ({
   monthlySolvedIds,
   onSolvePuzzle,
 }) => {
-  const [bucket, setBucket] = useState<PuzzleBucket>('weekly');
-  const [selectedPuzzleId, setSelectedPuzzleId] = useState<string>('week_1');
+  // Lightweight 60s tick keeps countdowns and midnight/week/month rollover fresh automatically
+  const [nowDate, setNowDate] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowDate(new Date()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const dayKey = getCurrentDayKey(nowDate);
+  const weekKey = getCurrentWeekKey(nowDate);
+  const monthKey = getCurrentMonthKey(nowDate);
+
+  const dailyPuzzle = useMemo(() => getDailyPuzzle(nowDate), [dayKey]);
+  const weeklyPuzzles = useMemo(() => getWeeklyPuzzles(nowDate), [weekKey]);
+  const monthlyPuzzles = useMemo(() => getMonthlyPuzzles(nowDate), [monthKey]);
+  const standardPuzzles = useMemo(() => getStandardPuzzles(), []);
+  const countdowns = useMemo(() => getNextRotationCountdowns(nowDate), [nowDate]);
+
+  const [bucket, setBucket] = useState<PuzzleBucket>('daily');
+  const [selectedPuzzleId, setSelectedPuzzleId] = useState<string>(() => getDailyPuzzle().id);
   const [moveIndex, setMoveIndex] = useState(0);
-  const [fen, setFen] = useState(() => PUZZLES.find((p) => p.id === 'week_1')?.fen || PUZZLES[0].fen);
+  const [fen, setFen] = useState<string>(() => getDailyPuzzle().fen);
   const [lastMove, setLastMove] = useState<{ from: string; to: string } | null>(null);
   const [status, setStatus] = useState<{ state: 'solving' | 'wrong' | 'solved'; message: string }>({
     state: 'solving',
@@ -44,12 +75,35 @@ export const PuzzlesHubView: React.FC<Props> = ({
   });
   const [showHint, setShowHint] = useState(false);
 
-  const bucketPuzzles = useMemo(() => PUZZLES.filter((p) => p.bucket === bucket), [bucket]);
+  const bucketPuzzles = useMemo(() => {
+    if (bucket === 'daily') return [dailyPuzzle];
+    if (bucket === 'weekly') return weeklyPuzzles;
+    if (bucket === 'monthly') return monthlyPuzzles;
+    return standardPuzzles;
+  }, [bucket, dailyPuzzle, weeklyPuzzles, monthlyPuzzles, standardPuzzles]);
 
   const activePuzzle = useMemo(
-    () => PUZZLES.find((p) => p.id === selectedPuzzleId) || bucketPuzzles[0],
+    () => bucketPuzzles.find((p) => p.id === selectedPuzzleId) || bucketPuzzles[0],
     [bucketPuzzles, selectedPuzzleId]
   );
+
+  // If a day/week/month rolls over while open, reset the board to the newly rotated puzzle
+  useEffect(() => {
+    if (!bucketPuzzles.some((p) => p.id === selectedPuzzleId)) {
+      const nextFirst = bucketPuzzles[0];
+      if (nextFirst) {
+        setSelectedPuzzleId(nextFirst.id);
+        setMoveIndex(0);
+        setFen(nextFirst.fen);
+        setLastMove(null);
+        setShowHint(false);
+        setStatus({
+          state: 'solving',
+          message: 'Появилось новое задание! Найдите сильнейший ход.',
+        });
+      }
+    }
+  }, [bucketPuzzles, selectedPuzzleId]);
 
   const loadPuzzle = (puzzle: ChessPuzzle) => {
     setSelectedPuzzleId(puzzle.id);
@@ -65,8 +119,15 @@ export const PuzzlesHubView: React.FC<Props> = ({
 
   const handleBucketChange = (nextBucket: PuzzleBucket) => {
     setBucket(nextBucket);
-    const first = PUZZLES.find((p) => p.bucket === nextBucket);
-    if (first) loadPuzzle(first);
+    const list =
+      nextBucket === 'daily'
+        ? [dailyPuzzle]
+        : nextBucket === 'weekly'
+          ? weeklyPuzzles
+          : nextBucket === 'monthly'
+            ? monthlyPuzzles
+            : standardPuzzles;
+    if (list[0]) loadPuzzle(list[0]);
   };
 
   const handleMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
@@ -138,6 +199,10 @@ export const PuzzlesHubView: React.FC<Props> = ({
   };
 
   const handleNextPuzzle = () => {
+    if (bucketPuzzles.length <= 1) {
+      handleBucketChange('weekly');
+      return;
+    }
     const idx = bucketPuzzles.findIndex((p) => p.id === activePuzzle.id);
     const next = bucketPuzzles[(idx + 1) % bucketPuzzles.length];
     if (next) loadPuzzle(next);
@@ -151,96 +216,125 @@ export const PuzzlesHubView: React.FC<Props> = ({
     }
   }, [activePuzzle.fen]);
 
-  const weeklyTotal = PUZZLES.filter((p) => p.bucket === 'weekly').length;
-  const monthlyTotal = PUZZLES.filter((p) => p.bucket === 'monthly').length;
-  const standardTotal = PUZZLES.filter((p) => p.bucket === 'standard').length;
+  const isDailySolved = solvedPuzzleIds.includes(dailyPuzzle.id);
+  const weeklyDoneCount = weeklyPuzzles.filter((p) => weeklySolvedIds.includes(p.id)).length;
+  const monthlyDoneCount = monthlyPuzzles.filter((p) => monthlySolvedIds.includes(p.id)).length;
 
-  const isCurrentSolved =
-    solvedPuzzleIds.includes(activePuzzle.id) ||
-    weeklySolvedIds.includes(activePuzzle.id) ||
-    monthlySolvedIds.includes(activePuzzle.id);
+  const isPuzzleSolved = (p: ChessPuzzle) => {
+    if (p.bucket === 'weekly') return weeklySolvedIds.includes(p.id);
+    if (p.bucket === 'monthly') return monthlySolvedIds.includes(p.id);
+    return solvedPuzzleIds.includes(p.id);
+  };
+
+  const isCurrentSolved = isPuzzleSolved(activePuzzle);
 
   const hintHighlight =
     showHint && activePuzzle.solutionUci[moveIndex]
       ? { from: activePuzzle.solutionUci[moveIndex].slice(0, 2) }
       : null;
 
+  const activePeriodSubtitle =
+    activePuzzle.bucket === 'daily'
+      ? `${getRussianDayLabel(nowDate)} · обновится через ${countdowns.daily}`
+      : activePuzzle.bucket === 'weekly'
+        ? `${getRussianWeekLabel(nowDate)} · обновится через ${countdowns.weekly}`
+        : activePuzzle.bucket === 'monthly'
+          ? `${getRussianMonthLabel(nowDate)} · обновится через ${countdowns.monthly}`
+          : 'Постоянный тактический практикум';
+
   return (
     <div className="space-y-6">
       {/* Header & Progress Summary */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[#D4A853]">Тактический центр</p>
           <h1 className="font-display text-3xl font-bold text-white text-balance">
-            Задачи, испытания недели и месяца
+            Задание дня, недели и месяца
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-6 text-sm">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-4 sm:gap-6 text-sm">
           <div>
             <p className="text-xs text-slate-400">Тактический рейтинг</p>
             <p className="font-mono-tabular text-lg font-bold text-[#D4A853]">{puzzleRating}</p>
           </div>
           <div>
-            <p className="text-xs text-slate-400">Неделя ({getCurrentWeekKey()})</p>
-            <p className="font-mono-tabular text-lg font-bold text-white">
-              {weeklySolvedIds.length} / {weeklyTotal}
+            <p className="text-xs text-slate-400">День · {countdowns.daily}</p>
+            <p className="font-mono-tabular text-lg font-bold text-amber-300">
+              {isDailySolved ? '1' : '0'} / 1
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-400">{getRussianMonthLabel()}</p>
+            <p className="text-xs text-slate-400">Неделя · {countdowns.weekly}</p>
+            <p className="font-mono-tabular text-lg font-bold text-white">
+              {weeklyDoneCount} / {weeklyPuzzles.length}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-slate-400">Месяц · {countdowns.monthly}</p>
             <p className="font-mono-tabular text-lg font-bold text-emerald-400">
-              {monthlySolvedIds.length} / {monthlyTotal}
+              {monthlyDoneCount} / {monthlyPuzzles.length}
             </p>
           </div>
         </div>
       </div>
 
       {/* Category Switcher Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-[#161F29] border border-slate-800 w-fit">
+      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-[#161F29] border border-slate-800 w-full sm:w-fit">
+        <button
+          type="button"
+          onClick={() => handleBucketChange('daily')}
+          className={`min-h-[42px] flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition whitespace-nowrap cursor-pointer ${
+            bucket === 'daily' ? 'bg-[#D4A853] text-[#0E141B]' : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <Sun className="w-4 h-4 shrink-0" />
+          <span>День ({isDailySolved ? '1' : '0'}/1)</span>
+        </button>
+
         <button
           type="button"
           onClick={() => handleBucketChange('weekly')}
-          className={`min-h-[42px] flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition whitespace-nowrap cursor-pointer ${
+          className={`min-h-[42px] flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition whitespace-nowrap cursor-pointer ${
             bucket === 'weekly' ? 'bg-[#D4A853] text-[#0E141B]' : 'text-slate-300 hover:text-white'
           }`}
         >
-          <Calendar className="w-4 h-4" />
-          <span>Задачи недели ({weeklySolvedIds.length}/{weeklyTotal})</span>
+          <Calendar className="w-4 h-4 shrink-0" />
+          <span>Неделя ({weeklyDoneCount}/{weeklyPuzzles.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleBucketChange('monthly')}
-          className={`min-h-[42px] flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition whitespace-nowrap cursor-pointer ${
+          className={`min-h-[42px] flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition whitespace-nowrap cursor-pointer ${
             bucket === 'monthly' ? 'bg-[#D4A853] text-[#0E141B]' : 'text-slate-300 hover:text-white'
           }`}
         >
-          <CalendarDays className="w-4 h-4" />
-          <span>Задачи месяца ({monthlySolvedIds.length}/{monthlyTotal})</span>
+          <CalendarDays className="w-4 h-4 shrink-0" />
+          <span>Месяц ({monthlyDoneCount}/{monthlyPuzzles.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleBucketChange('standard')}
-          className={`min-h-[42px] flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition whitespace-nowrap cursor-pointer ${
+          className={`min-h-[42px] flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition whitespace-nowrap cursor-pointer ${
             bucket === 'standard' ? 'bg-[#D4A853] text-[#0E141B]' : 'text-slate-300 hover:text-white'
           }`}
         >
-          <Flame className="w-4 h-4" />
-          <span>Тренировка тактики ({standardTotal})</span>
+          <Flame className="w-4 h-4 shrink-0" />
+          <span>Тактика ({standardPuzzles.length})</span>
         </button>
       </div>
 
       {/* Main Split: Board + Puzzle List */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7 space-y-3">
-          <div className="max-w-[540px] mx-auto flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#161F29] border border-slate-800 text-xs sm:text-sm">
-            <span className="font-semibold text-white">
+          <div className="max-w-[540px] mx-auto flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#161F29] border border-slate-800 text-xs sm:text-sm">
+            <span className="font-semibold text-white truncate">
               {sideToMove === 'w' ? 'Ход белых' : 'Ход чёрных'} · {activePuzzle.theme}
             </span>
-            <span className="font-mono-tabular text-[#D4A853] font-semibold">
-              Уровень {activePuzzle.rating}
+            <span className="font-mono-tabular text-[#D4A853] font-semibold shrink-0">
+              {activePuzzle.rating} ELO
             </span>
           </div>
 
@@ -261,17 +355,12 @@ export const PuzzlesHubView: React.FC<Props> = ({
           {/* Active Puzzle Card */}
           <div className="bg-[#161F29] border border-slate-800 rounded-2xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs text-slate-400">
-                  {activePuzzle.bucket === 'weekly'
-                    ? `Неделя ${getCurrentWeekKey()}`
-                    : activePuzzle.bucket === 'monthly'
-                      ? getRussianMonthLabel()
-                      : 'Тактический практикум'}
-                  {' · '}
-                  <span className="font-mono-tabular">{activePuzzle.rating} ELO</span>
+              <div className="min-w-0">
+                <p className="text-xs text-slate-400 flex items-center gap-1.5 flex-wrap">
+                  <Clock className="w-3.5 h-3.5 text-[#D4A853] shrink-0" />
+                  <span>{activePeriodSubtitle}</span>
                 </p>
-                <h2 className="font-display text-2xl font-bold text-white mt-0.5">
+                <h2 className="font-display text-2xl font-bold text-white mt-1">
                   {activePuzzle.title}
                 </h2>
               </div>
@@ -322,20 +411,22 @@ export const PuzzlesHubView: React.FC<Props> = ({
                 onClick={handleNextPuzzle}
                 className="min-h-[44px] px-4 rounded-xl bg-[#D4A853] text-[#0E141B] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-1.5 ui-press cursor-pointer"
               >
-                <span>Следующая</span>
+                <span>{bucket === 'daily' ? 'К неделе' : 'Следующая'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>
 
           {/* Puzzle List for Active Bucket */}
-          <div className="bg-[#161F29] border border-slate-800 rounded-2xl p-4 space-y-2 max-h-[340px] overflow-y-auto club-scroll">
+          <div className="bg-[#161F29] border border-slate-800 rounded-2xl p-4 space-y-2 max-h-[420px] overflow-y-auto club-scroll">
+            {bucket === 'daily' && (
+              <p className="text-xs text-slate-400 px-1 pb-1">
+                Новое задание дня открывается автоматически каждые сутки в 00:00.
+              </p>
+            )}
             {bucketPuzzles.map((p, i) => {
               const isSelected = p.id === activePuzzle.id;
-              const solved =
-                solvedPuzzleIds.includes(p.id) ||
-                weeklySolvedIds.includes(p.id) ||
-                monthlySolvedIds.includes(p.id);
+              const solved = isPuzzleSolved(p);
               return (
                 <button
                   key={p.id}
@@ -349,7 +440,7 @@ export const PuzzlesHubView: React.FC<Props> = ({
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-white truncate">
-                      {i + 1}. {p.title}
+                      {bucket === 'daily' ? p.title : `${i + 1}. ${p.title}`}
                     </p>
                     <p className="text-xs text-slate-400">
                       {p.theme} · <span className="font-mono-tabular">{p.rating} ELO</span>
