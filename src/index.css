@@ -314,7 +314,7 @@
     filter: brightness(1);
   }
   45% {
-    filter: brightness(1.06);
+    filter: brightness(1.04);
   }
   100% {
     filter: brightness(1);
@@ -326,7 +326,40 @@
     filter: saturate(1) brightness(1);
   }
   to {
-    filter: saturate(0.72) brightness(0.86);
+    filter: saturate(0.84) brightness(0.92);
+  }
+}
+
+@keyframes kingBadgePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.2) translate3d(0, 4px, 0);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.18) translate3d(0, -1px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes boardKingTilt {
+  0% {
+    transform: rotate(0deg);
+    opacity: 1;
+  }
+  55% {
+    transform: rotate(-28deg) translate3d(-2px, 3px, 0);
+    opacity: 0.92;
+  }
+  78% {
+    transform: rotate(-20deg) translate3d(-1px, 2px, 0);
+  }
+  100% {
+    transform: rotate(-24deg) translate3d(-2px, 3px, 0);
+    opacity: 0.88;
   }
 }
 
@@ -359,23 +392,32 @@
 }
 
 .animate-outcome-scrim {
-  animation: outcomeScrimIn 340ms var(--ease-silk) both;
+  animation: outcomeScrimIn 340ms var(--ease-silk) 220ms both;
 }
 
 .animate-outcome-card-win {
-  animation: outcomeCardWin 520ms var(--ease-out-expo) 80ms both;
+  animation: outcomeCardWin 480ms var(--ease-out-expo) 260ms both;
 }
 
 .animate-outcome-card-draw {
-  animation: outcomeCardDraw 460ms var(--ease-silk) 60ms both;
+  animation: outcomeCardDraw 420ms var(--ease-silk) 240ms both;
 }
 
 .animate-outcome-card-loss {
-  animation: outcomeCardLoss 480ms var(--ease-silk) 80ms both;
+  animation: outcomeCardLoss 440ms var(--ease-silk) 240ms both;
 }
 
 .animate-crown-rise {
-  animation: crownRise 640ms var(--ease-out-expo) 140ms both;
+  animation: crownRise 560ms var(--ease-out-expo) 280ms both;
+}
+
+.animate-king-badge-pop {
+  animation: kingBadgePop 420ms var(--ease-spring) 80ms both;
+}
+
+.animate-board-king-tilt {
+  animation: boardKingTilt 680ms var(--ease-out-expo) 120ms both;
+  transform-origin: center 78%;
 }
 
 .animate-king-topple {
@@ -383,7 +425,7 @@
 }
 
 .animate-draw-balance {
-  animation: drawBalance 860ms var(--ease-out-expo) 150ms both;
+  animation: drawBalance 820ms var(--ease-out-expo) 240ms both;
 }
 
 .animate-halo-win {
@@ -407,7 +449,7 @@
 }
 
 .animate-elo-pop {
-  animation: eloPop 380ms var(--ease-out-expo) 260ms both;
+  animation: eloPop 360ms var(--ease-out-expo) 360ms both;
 }
 
 .board-outcome-win {

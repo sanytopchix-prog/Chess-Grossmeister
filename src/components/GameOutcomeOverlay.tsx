@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 import {
   buildOutcomeParticles,
   formatEloDelta,
@@ -7,118 +8,87 @@ import {
   type OutcomeKind,
 } from '../utils/outcomeEffects';
 
+export interface OutcomePlayerInfo {
+  name: string;
+  elo?: number;
+  imageUrl?: string | null;
+  won: boolean;
+  draw: boolean;
+}
+
 interface Props {
   kind: OutcomeKind;
   title: string;
   subtitle: string;
   scoreLabel?: string;
   eloDelta: number | null;
+  currentRating?: number | null;
+  leftPlayer?: OutcomePlayerInfo;
+  rightPlayer?: OutcomePlayerInfo;
+  lossSymbol?: 'checkmate' | 'resign';
   primaryLabel: string;
   primaryDisabled?: boolean;
   onPrimaryAction: () => void;
   secondaryLabel?: string;
   onSecondaryAction?: () => void;
+  onInspectBoard?: () => void;
 }
 
-const WinEmblem: React.FC = () => (
-  <svg
-    viewBox="0 0 88 88"
-    className="w-20 h-20 mx-auto overflow-visible"
-    aria-hidden="true"
-  >
-    <circle
-      cx="44"
-      cy="44"
-      r="36"
-      fill="rgba(212,168,83,0.12)"
-      stroke="#D4A853"
-      strokeWidth="1.75"
-      strokeOpacity="0.65"
-    />
-    <path
-      d="M21 56 L26 32 L36.5 43 L44 25 L51.5 43 L62 32 L67 56 Z"
-      fill="url(#winCrownFill)"
-      stroke="#FBE4A0"
-      strokeWidth="1.6"
-      strokeLinejoin="round"
-    />
-    <rect x="21" y="58.5" width="46" height="5.5" rx="2.75" fill="#D4A853" />
-    <circle cx="26" cy="29.5" r="2.7" fill="#FBE4A0" />
-    <circle cx="44" cy="22.5" r="3.2" fill="#FFF3C7" />
-    <circle cx="62" cy="29.5" r="2.7" fill="#FBE4A0" />
-    <defs>
-      <linearGradient id="winCrownFill" x1="21" y1="24" x2="67" y2="62" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#FDE68A" />
-        <stop offset="55%" stopColor="#D4A853" />
-        <stop offset="100%" stopColor="#9A6F22" />
-      </linearGradient>
-    </defs>
+const MiniCrown: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
+    <path d="M3 18L4.5 7.5L9.5 12L12 5L14.5 12L19.5 7.5L21 18H3ZM4 20H20V21.5H4V20Z" />
   </svg>
 );
 
-const LossEmblem: React.FC = () => (
-  <svg
-    viewBox="0 0 88 88"
-    className="w-20 h-20 mx-auto overflow-visible"
-    aria-hidden="true"
-  >
-    <circle
-      cx="44"
-      cy="44"
-      r="36"
-      fill="rgba(244,63,94,0.08)"
-      stroke="#FB7185"
-      strokeWidth="1.5"
-      strokeOpacity="0.4"
-      strokeDasharray="4 4"
-    />
-    {/* Ground shadow beneath the toppled king */}
-    <ellipse cx="47" cy="64" rx="24" ry="4" fill="rgba(0,0,0,0.45)" />
-    {/* Fallen king silhouette animated by CSS class */}
-    <g className="animate-king-topple" style={{ transformOrigin: '44px 58px', transformBox: 'view-box' }}>
-      <path d="M44 18 L44 27 M39.5 22.5 L48.5 22.5" stroke="#FDA4AF" strokeWidth="2.4" strokeLinecap="round" />
-      <path
-        d="M36 33 C36 28.5 52 28.5 52 33 C52 37 48.5 41 48 45 L51.5 54 L36.5 54 L40 45 C39.5 41 36 37 36 33 Z"
-        fill="#334155"
-        stroke="#FDA4AF"
-        strokeWidth="1.7"
-        strokeLinejoin="round"
-      />
-      <rect x="33" y="54" width="22" height="5.5" rx="2.5" fill="#475569" stroke="#FDA4AF" strokeWidth="1.4" />
-    </g>
-  </svg>
-);
-
-const DrawEmblem: React.FC = () => (
-  <svg
-    viewBox="0 0 88 88"
-    className="w-20 h-20 mx-auto overflow-visible"
-    aria-hidden="true"
-  >
-    <circle
-      cx="44"
-      cy="44"
-      r="36"
-      fill="rgba(203,213,225,0.08)"
-      stroke="#CBD5E1"
-      strokeWidth="1.5"
-      strokeOpacity="0.55"
-    />
-    {/* Equilibrium beam */}
-    <g className="animate-draw-balance" style={{ transformOrigin: '44px 42px', transformBox: 'view-box' }}>
-      <line x1="22" y1="42" x2="66" y2="42" stroke="#D4A853" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="44" cy="42" r="3.5" fill="#D4A853" />
-      {/* White pawn side */}
-      <circle cx="28" cy="31" r="5" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.4" />
-      <path d="M22.5 51 L25 38 L31 38 L33.5 51 Z" fill="#E2E8F0" stroke="#94A3B8" strokeWidth="1.4" strokeLinejoin="round" />
-      {/* Dark pawn side */}
-      <circle cx="60" cy="31" r="5" fill="#1E293B" stroke="#CBD5E1" strokeWidth="1.4" />
-      <path d="M54.5 51 L57 38 L63 38 L65.5 51 Z" fill="#334155" stroke="#CBD5E1" strokeWidth="1.4" strokeLinejoin="round" />
-    </g>
-    <line x1="30" y1="60" x2="58" y2="60" stroke="#94A3B8" strokeWidth="1.8" strokeLinecap="round" strokeOpacity="0.65" />
-    <path d="M44 45 L44 60" stroke="#D4A853" strokeWidth="1.8" strokeLinecap="round" />
-  </svg>
-);
+const PlayerTile: React.FC<{ player: OutcomePlayerInfo }> = ({ player }) => {
+  const initial = (player.name || 'И')[0]?.toUpperCase() || 'И';
+  return (
+    <div className="flex flex-col items-center gap-1.5 min-w-0 flex-1">
+      <div className="relative">
+        <div
+          className={`w-12 h-12 rounded-xl overflow-hidden flex items-center justify-center font-display text-lg font-bold border-3 transition-transform duration-300 ${
+            player.won
+              ? 'border-[#81B64C] bg-[#81B64C]/20 text-white shadow-[0_0_0_3px_rgba(129,182,76,0.22)]'
+              : player.draw
+                ? 'border-slate-400/70 bg-slate-700/50 text-slate-100'
+                : 'border-slate-600/70 bg-[#0E141B] text-slate-400 opacity-80'
+          }`}
+        >
+          {player.imageUrl ? (
+            <img
+              src={player.imageUrl}
+              alt={player.name}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <span>{initial}</span>
+          )}
+        </div>
+        {player.won && (
+          <span
+            aria-hidden="true"
+            className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-[#81B64C] text-white border-2 border-[#1E2024] flex items-center justify-center shadow-md animate-king-badge-pop"
+          >
+            <MiniCrown className="w-3.5 h-3.5" />
+          </span>
+        )}
+      </div>
+      <p
+        className={`text-xs font-semibold truncate max-w-[104px] ${
+          player.won ? 'text-white' : player.draw ? 'text-slate-200' : 'text-slate-400'
+        }`}
+      >
+        {player.name}
+      </p>
+      {typeof player.elo === 'number' && (
+        <span className="text-[11px] font-mono-tabular text-slate-400 leading-none">
+          {player.elo}
+        </span>
+      )}
+    </div>
+  );
+};
 
 export const GameOutcomeOverlay: React.FC<Props> = ({
   kind,
@@ -126,11 +96,16 @@ export const GameOutcomeOverlay: React.FC<Props> = ({
   subtitle,
   scoreLabel,
   eloDelta,
+  currentRating = null,
+  leftPlayer,
+  rightPlayer,
+  lossSymbol = 'checkmate',
   primaryLabel,
   primaryDisabled = false,
   onPrimaryAction,
   secondaryLabel,
   onSecondaryAction,
+  onInspectBoard,
 }) => {
   const theme = getOutcomeTheme(kind);
   const particles = useMemo(() => buildOutcomeParticles(kind), [kind]);
@@ -145,8 +120,8 @@ export const GameOutcomeOverlay: React.FC<Props> = ({
 
     setAnimatedDelta(0);
     let rafId = 0;
-    const startDelay = 280;
-    const duration = 680;
+    const startDelay = 260;
+    const duration = 640;
     const startTime = performance.now() + startDelay;
 
     const tick = (now: number) => {
@@ -166,6 +141,8 @@ export const GameOutcomeOverlay: React.FC<Props> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [eloDelta, kind]);
 
+  const badgeLabel = scoreLabel || theme.badgeText;
+
   return (
     <div
       data-testid="game-outcome-overlay"
@@ -174,22 +151,9 @@ export const GameOutcomeOverlay: React.FC<Props> = ({
       aria-modal="true"
       aria-label={title}
       style={{ background: theme.scrimStyle }}
-      className="absolute inset-0 z-20 flex items-center justify-center p-4 rounded-xl max-w-[540px] mx-auto overflow-hidden animate-outcome-scrim"
+      className="absolute inset-0 z-25 flex items-center justify-center p-4 rounded-xl max-w-[540px] mx-auto overflow-hidden animate-outcome-scrim"
     >
-      {/* Expanding radial halo ring */}
-      <span
-        aria-hidden="true"
-        style={{ borderColor: theme.haloColor }}
-        className={`pointer-events-none absolute w-40 h-40 rounded-full border-2 ${
-          kind === 'win'
-            ? 'animate-halo-win'
-            : kind === 'draw'
-              ? 'animate-halo-draw'
-              : 'animate-halo-loss'
-        }`}
-      />
-
-      {/* Deterministic outcome particles (win & draw only) */}
+      {/* Chess.com-style confetti burst on Victory & subtle motes on Draw */}
       {particles.length > 0 && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
           {particles.map((p) => (
@@ -199,8 +163,8 @@ export const GameOutcomeOverlay: React.FC<Props> = ({
                 {
                   left: `${p.leftPct}%`,
                   top: `${p.topPct}%`,
-                  width: p.shape === 'bar' ? `${p.sizePx * 1.8}px` : `${p.sizePx}px`,
-                  height: p.shape === 'bar' ? `${Math.max(3, Math.round(p.sizePx * 0.55))}px` : `${p.sizePx}px`,
+                  width: p.shape === 'bar' ? `${p.sizePx * 1.9}px` : `${p.sizePx}px`,
+                  height: p.shape === 'bar' ? `${Math.max(4, Math.round(p.sizePx * 0.55))}px` : `${p.sizePx}px`,
                   backgroundColor: p.color,
                   borderRadius: p.shape === 'dot' ? '9999px' : '2px',
                   '--drift-x': `${p.driftX}px`,
@@ -218,9 +182,9 @@ export const GameOutcomeOverlay: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Main Outcome Card */}
+      {/* Chess.com-inspired compact outcome card */}
       <div
-        className={`relative z-10 w-full max-w-[310px] bg-[#141D27]/96 border rounded-2xl p-6 text-center space-y-3 ${theme.borderClass} ${
+        className={`relative z-10 w-full max-w-[320px] rounded-2xl overflow-hidden bg-[#212428] border ${theme.borderClass} ${
           kind === 'win'
             ? 'animate-outcome-card-win'
             : kind === 'draw'
@@ -228,66 +192,121 @@ export const GameOutcomeOverlay: React.FC<Props> = ({
               : 'animate-outcome-card-loss'
         }`}
       >
-        <div className="pt-1">
-          {kind === 'win' ? (
-            <div className="animate-crown-rise">
-              <WinEmblem />
-            </div>
-          ) : kind === 'loss' ? (
-            <LossEmblem />
-          ) : (
-            <DrawEmblem />
-          )}
-        </div>
-
-        <p
-          style={{ color: theme.accentColor }}
-          className="text-xs font-semibold tracking-wide font-mono-tabular"
+        {/* Solid Colored Header Banner */}
+        <div
+          style={{ background: theme.headerBg }}
+          className="relative px-5 pt-4 pb-3.5 text-center text-white"
         >
-          {scoreLabel || theme.badgeText}
-        </p>
-
-        <h2 className={`font-display text-3xl font-bold leading-tight text-balance ${theme.titleClass}`}>
-          {title}
-        </h2>
-
-        <p className="text-sm text-slate-300 leading-relaxed">{subtitle}</p>
-
-        {eloDelta !== null && (
-          <div className="pt-1">
-            <span
-              className={`inline-block font-mono-tabular text-xl font-bold animate-elo-pop ${
-                eloDelta > 0
-                  ? 'text-emerald-400'
-                  : eloDelta < 0
-                    ? 'text-rose-400'
-                    : 'text-slate-300'
-              }`}
-            >
-              {formatEloDelta(animatedDelta)}
-            </span>
-          </div>
-        )}
-
-        <div className="space-y-2 pt-2">
-          <button
-            type="button"
-            disabled={primaryDisabled}
-            onClick={onPrimaryAction}
-            className={`w-full min-h-[44px] rounded-xl font-semibold text-sm active:scale-[0.97] disabled:opacity-60 transition-all duration-200 cursor-pointer ${theme.primaryButtonClass}`}
-          >
-            {primaryLabel}
-          </button>
-
-          {secondaryLabel && onSecondaryAction && (
+          {onInspectBoard && (
             <button
               type="button"
-              onClick={onSecondaryAction}
-              className="w-full min-h-[42px] rounded-xl bg-[#0E141B] border border-slate-700 text-slate-200 hover:border-slate-500 active:scale-[0.98] font-semibold text-xs transition-all duration-150 cursor-pointer"
+              aria-label="Закрыть окно итогов"
+              onClick={onInspectBoard}
+              className="absolute top-2.5 right-2.5 w-8 h-8 rounded-lg bg-black/20 hover:bg-black/35 text-white/90 hover:text-white flex items-center justify-center transition cursor-pointer"
             >
-              {secondaryLabel}
+              <X className="w-4 h-4" />
             </button>
           )}
+
+          <div className="flex justify-center mb-1.5">
+            {kind === 'win' ? (
+              <div className="w-10 h-10 rounded-full bg-white/18 flex items-center justify-center animate-crown-rise">
+                <MiniCrown className="w-5 h-5 text-white drop-shadow" />
+              </div>
+            ) : kind === 'loss' ? (
+              <div className="w-10 h-10 rounded-full bg-[#CA3431]/90 flex items-center justify-center font-mono-tabular text-lg font-bold text-white animate-king-badge-pop">
+                {lossSymbol === 'checkmate' ? '#' : '×'}
+              </div>
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-white/16 flex items-center justify-center font-mono-tabular text-lg font-bold text-white animate-draw-balance">
+                ½
+              </div>
+            )}
+          </div>
+
+          <h2 className="font-display text-2xl sm:text-[26px] font-bold leading-tight text-white text-balance drop-shadow-sm">
+            {title}
+          </h2>
+          <p className="text-xs font-medium text-white/88 mt-1">{subtitle}</p>
+        </div>
+
+        {/* Body: Matchup, Rating Delta & CTAs */}
+        <div className="px-5 py-3.5 space-y-3 text-center">
+          {leftPlayer && rightPlayer && (
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <PlayerTile player={leftPlayer} />
+              <div className="flex flex-col items-center gap-0.5 shrink-0 px-1">
+                <span className="text-[11px] font-bold font-mono-tabular text-slate-300">
+                  {badgeLabel.split('·')[0].trim()}
+                </span>
+                <span className="text-[10px] text-slate-500 font-semibold">vs</span>
+              </div>
+              <PlayerTile player={rightPlayer} />
+            </div>
+          )}
+
+          {!leftPlayer && (
+            <p
+              style={{ color: theme.accentColor }}
+              className="text-xs font-semibold font-mono-tabular"
+            >
+              {badgeLabel}
+            </p>
+          )}
+
+          {eloDelta !== null && (
+            <div className="flex items-center justify-center gap-2 py-2 rounded-xl bg-[#16191D] border border-slate-700/70 animate-elo-pop">
+              <span className="text-xs text-slate-400">Рейтинг</span>
+              {typeof currentRating === 'number' && (
+                <span className="font-mono-tabular text-base font-bold text-white">
+                  {currentRating}
+                </span>
+              )}
+              <span
+                className={`font-mono-tabular text-base font-extrabold px-2 py-0.5 rounded-md ${
+                  eloDelta > 0
+                    ? 'bg-[#81B64C]/20 text-[#9FE05B]'
+                    : eloDelta < 0
+                      ? 'bg-[#CA3431]/20 text-[#F87171]'
+                      : 'bg-slate-700/50 text-slate-300'
+                }`}
+              >
+                {formatEloDelta(animatedDelta)}
+              </span>
+            </div>
+          )}
+
+          <div className="space-y-2 pt-0.5">
+            <button
+              type="button"
+              disabled={primaryDisabled}
+              onClick={onPrimaryAction}
+              className={`w-full min-h-[42px] rounded-xl font-bold text-sm disabled:opacity-60 transition-all duration-150 cursor-pointer ${theme.primaryButtonClass}`}
+            >
+              {primaryLabel}
+            </button>
+
+            <div className="flex items-center gap-2">
+              {onInspectBoard && (
+                <button
+                  type="button"
+                  onClick={onInspectBoard}
+                  className="flex-1 min-h-[38px] rounded-xl bg-[#2D3136] hover:bg-[#383D44] text-slate-200 font-semibold text-xs transition-colors cursor-pointer"
+                >
+                  Посмотреть доску
+                </button>
+              )}
+              {secondaryLabel && onSecondaryAction && (
+                <button
+                  type="button"
+                  onClick={onSecondaryAction}
+                  className="flex-1 min-h-[40px] rounded-xl bg-[#2D3136] hover:bg-[#383D44] text-slate-200 font-semibold text-xs transition-colors cursor-pointer"
+                >
+                  {secondaryLabel}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  sendEmailVerification,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { GraduationCap, Puzzle, Shield, Swords, Trophy, Users } from 'lucide-react';
 import { AdminPanelView } from './components/AdminPanelView';
+import { AuthModal } from './components/AuthModal';
 import { ClubHubView } from './components/ClubHubView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { MatchReplayModal, type ReplaySource } from './components/MatchReplayModal';
@@ -9,7 +16,7 @@ import { PlayArenaView } from './components/PlayArenaView';
 import { OfflineIndicator } from './components/PWAControls';
 import { PuzzlesHubView } from './components/PuzzlesHubView';
 import { TeachersAcademyView } from './components/TeachersAcademyView';
-import { auth, googleProvider } from './firebase';
+import { auth } from './firebase';
 import {
   adminBanUser,
   adminCreateAnnouncement,
@@ -80,7 +87,7 @@ import type {
 } from './types/chess';
 import type { AdminPlayerEditDraft, AnnouncementDraft } from './utils/adminValidation';
 import type { TournamentDraft } from './utils/clubData';
-import { DEFAULT_ONLINE_CLUB_ORIGIN, isNativeWebViewShell } from './utils/onlineEndpoint';
+import { formatFirebaseAuthError } from './utils/authErrors';
 
 const BASE_NAV_ITEMS: { id: AppTab; label: string; icon: typeof Swords }[] = [
   { id: 'play', label: 'Играть', icon: Swords },
@@ -110,6 +117,9 @@ export default function App() {
 
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -200,40 +210,58 @@ export default function App() {
     }
   }, [isAdmin, isFileMode]);
 
-  // Auth listener
+  const syncAuthenticatedUser = useCallback(async (firebaseUser: User) => {
+    if (!firebaseUser.emailVerified) {
+      setIsAdmin(false);
+      setIsRootOwner(false);
+      setBanRecord(null);
+      return;
+    }
+    try {
+      const [role, ban] = await Promise.all([
+        checkUserAdminStatus({
+          uid: firebaseUser.uid,
+          email: firebaseUser.email,
+          emailVerified: firebaseUser.emailVerified,
+        }),
+        checkUserBanStatus(firebaseUser.uid),
+      ]);
+      setIsAdmin(role.isAdmin);
+      setIsRootOwner(role.isRootOwner);
+      setBanRecord(ban);
+
+      const synced = await ensureUserCloudProfile(firebaseUser, loadLocalProgress());
+      setProgress(synced);
+      const [matches, saved] = await Promise.all([
+        fetchUserMatches(firebaseUser.uid),
+        fetchSavedGames(firebaseUser.uid),
+      ]);
+      setMatchHistory(matches);
+      setSavedGames(saved);
+    } catch (err) {
+      console.error('Cloud sync failed:', err);
+    }
+  }, []);
+
+  // Auth listener + mobile Google redirect completion
   useEffect(() => {
     if (isFileMode) {
       setAuthReady(true);
       return;
     }
+    getRedirectResult(auth).catch((err) => {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+      if (code && code !== 'auth/popup-closed-by-user') {
+        setAuthError(formatFirebaseAuthError(code));
+      }
+    });
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
+      setVerifyNotice(null);
       if (firebaseUser) {
-        try {
-          const [role, ban] = await Promise.all([
-            checkUserAdminStatus({
-              uid: firebaseUser.uid,
-              email: firebaseUser.email,
-              emailVerified: firebaseUser.emailVerified,
-            }),
-            checkUserBanStatus(firebaseUser.uid),
-          ]);
-          setIsAdmin(role.isAdmin);
-          setIsRootOwner(role.isRootOwner);
-          setBanRecord(ban);
-
-          const synced = await ensureUserCloudProfile(firebaseUser, loadLocalProgress());
-          setProgress(synced);
-          const [matches, saved] = await Promise.all([
-            fetchUserMatches(firebaseUser.uid),
-            fetchSavedGames(firebaseUser.uid),
-          ]);
-          setMatchHistory(matches);
-          setSavedGames(saved);
-        } catch (err) {
-          console.error('Cloud sync failed:', err);
-        }
+        await syncAuthenticatedUser(firebaseUser);
       } else {
         setIsAdmin(false);
         setIsRootOwner(false);
@@ -248,7 +276,7 @@ export default function App() {
       }
     });
     return unsub;
-  }, [isFileMode]);
+  }, [isFileMode, syncAuthenticatedUser]);
 
   // Live club leaderboard listener
   useEffect(() => {
@@ -271,9 +299,9 @@ export default function App() {
     return unsub;
   }, [isFileMode]);
 
-  // Live friendships listener for signed-in user
+  // Live friendships listener for signed-in verified user
   useEffect(() => {
-    if (isFileMode || !user?.uid) {
+    if (isFileMode || !user?.uid || !user.emailVerified) {
       setFriendships([]);
       return;
     }
@@ -283,7 +311,7 @@ export default function App() {
       (err) => console.error('Friendships subscription error:', err)
     );
     return unsub;
-  }, [isFileMode, user?.uid]);
+  }, [isFileMode, user?.uid, user?.emailVerified]);
 
   // Load tournaments & announcements when entering Club tab
   useEffect(() => {
@@ -312,7 +340,7 @@ export default function App() {
       const normalized = normalizePeriods(next);
       setProgress(normalized);
       saveLocalProgress(normalized);
-      if (user) {
+      if (user?.emailVerified) {
         syncProgressToCloud(user.uid, normalized).catch((err) => {
           console.error('Progress cloud sync error:', err);
         });
@@ -321,49 +349,60 @@ export default function App() {
     [user]
   );
 
-  const handleSignIn = async () => {
+  const handleSignIn = () => {
     if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
-      setAuthError('Вход в аккаунт клуба доступен только при открытии онлайн-версии.');
+      setAuthError('Вход и регистрация доступны только при открытии онлайн-версии.');
       return;
     }
-    if (typeof window !== 'undefined' && isNativeWebViewShell(window.location)) {
-      setAuthError(
-        `Вход через Google в APK не поддерживается встроенным окном. Откройте клуб в браузере: ${DEFAULT_ONLINE_CLUB_ORIGIN}`
-      );
-      return;
-    }
-    setAuthLoading(true);
     setAuthError(null);
+    setAuthModalOpen(true);
+  };
+
+  const handleCheckEmailVerification = async () => {
+    if (!auth.currentUser) return;
+    setVerifyBusy(true);
+    setVerifyNotice(null);
     try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
-      const msg = err instanceof Error ? err.message : 'Ошибка входа';
-      if (
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request' ||
-        msg.includes('popup-closed-by-user')
-      ) {
-        return;
-      }
-      if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          'Этот домен не разрешён для входа через Google. Откройте клуб по основной ссылке или добавьте домен в Firebase Console → Authentication → Settings → Authorized domains.'
-        );
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError('Браузер заблокировал окно входа. Разрешите всплывающие окна для сайта и повторите попытку.');
-      } else if (code === 'auth/operation-not-supported-in-this-environment') {
-        setAuthError('Вход через Google не поддерживается в этом окне. Откройте клуб в обычном браузере.');
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const refreshed = auth.currentUser;
+      setUser(refreshed);
+      if (refreshed.emailVerified) {
+        await syncAuthenticatedUser(refreshed);
+        setVerifyNotice('Почта подтверждена! Все функции клуба разблокированы.');
       } else {
-        setAuthError(
-          `Не удалось выполнить вход${code ? ` (${code})` : ''}. Откройте клуб в обычном браузере (Chrome) и разрешите всплывающие окна.`
-        );
+        setVerifyNotice('Подтверждение пока не получено. Проверьте письмо (и папку «Спам»).');
       }
+    } catch {
+      setVerifyNotice('Не удалось проверить статус подтверждения. Попробуйте ещё раз.');
     } finally {
-      setAuthLoading(false);
+      setVerifyBusy(false);
     }
   };
+
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    setVerifyBusy(true);
+    setVerifyNotice(null);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setVerifyNotice(`Новое письмо отправлено на ${auth.currentUser.email || 'вашу почту'}.`);
+    } catch (err) {
+      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+      setVerifyNotice(formatFirebaseAuthError(code, 'Не удалось отправить письмо. Попробуйте позже.'));
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleRegisteredName = useCallback((newName: string) => {
+    const safeName = sanitizeDisplayName(newName);
+    setProgress((prev) => {
+      const next = { ...prev, displayName: safeName };
+      saveLocalProgress(next);
+      return next;
+    });
+  }, []);
 
   const handleSignOut = async () => {
     await signOut(auth);
@@ -851,6 +890,36 @@ export default function App() {
           </div>
         )}
 
+        {user && !user.emailVerified && (
+          <div className="px-4 py-3 rounded-xl bg-amber-950/50 border border-amber-600/50 text-xs text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-subpanel-in">
+            <div className="space-y-0.5 min-w-0">
+              <p className="font-semibold">Подтвердите вашу почту ({user.email})</p>
+              <p className="text-amber-200/85">
+                Мы отправили ссылку для активации. После перехода нажмите «Я подтвердил», чтобы участвовать в турнирах, друзьях и сохранении рейтинга.
+              </p>
+              {verifyNotice && <p className="text-white pt-0.5">{verifyNotice}</p>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={handleCheckEmailVerification}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#D4A853] text-[#0E141B] font-semibold cursor-pointer disabled:opacity-60"
+              >
+                Я подтвердил
+              </button>
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={handleResendVerification}
+                className="min-h-[38px] px-3 rounded-lg bg-[#0E141B] border border-amber-600/40 text-amber-100 font-semibold cursor-pointer disabled:opacity-60"
+              >
+                Отправить снова
+              </button>
+            </div>
+          </div>
+        )}
+
         {authError && (
           <p className="text-xs text-rose-300">{authError}</p>
         )}
@@ -1020,6 +1089,15 @@ export default function App() {
         onSaveMatchToArchive={handleSaveMatchToArchive}
         onUpdateSavedNotes={handleUpdateSavedNotes}
         onDeleteSavedGame={handleDeleteSavedGame}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAuthLoading(false);
+        }}
+        onRegisteredName={handleRegisteredName}
       />
 
       <OfflineIndicator />

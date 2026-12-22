@@ -14,7 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { getCurrentMonthKey, getCurrentWeekKey } from '../data/puzzles';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type { BoardTheme, LeaderboardEntry, MatchRecord, UserProgress } from '../types/chess';
 
 const LOCAL_STORAGE_KEY = 'gm_chess_progress_v1';
@@ -142,21 +142,47 @@ export async function ensureUserCloudProfile(user: User, localProgress: UserProg
         soundEnabled: typeof data.soundEnabled === 'boolean' ? data.soundEnabled : true,
       });
 
-      // Pull win/loss/draw totals from leaderboard doc if present
+      // Pull win/loss/draw totals and authoritative admin-approved fields from leaderboard doc if present
       const lbSnap = await getDoc(doc(db, 'leaderboard', user.uid));
       if (lbSnap.exists()) {
         const lbData = lbSnap.data();
+        const lbName =
+          typeof lbData.displayName === 'string' && lbData.displayName.trim().length >= 2
+            ? sanitizeDisplayName(lbData.displayName)
+            : cloudProgress.displayName;
+        const lbElo = typeof lbData.elo === 'number' ? clampRating(lbData.elo) : cloudProgress.elo;
+        const lbPuzzle =
+          typeof lbData.puzzleRating === 'number'
+            ? clampRating(lbData.puzzleRating)
+            : cloudProgress.puzzleRating;
+
         cloudProgress.wins = Number(lbData.wins ?? 0);
         cloudProgress.losses = Number(lbData.losses ?? 0);
         cloudProgress.draws = Number(lbData.draws ?? 0);
-        if (typeof lbData.displayName === 'string' && lbData.displayName.trim().length >= 2) {
-          cloudProgress.displayName = sanitizeDisplayName(lbData.displayName);
-        }
-        if (typeof lbData.elo === 'number') {
-          cloudProgress.elo = clampRating(lbData.elo);
-        }
-        if (typeof lbData.puzzleRating === 'number') {
-          cloudProgress.puzzleRating = clampRating(lbData.puzzleRating);
+        cloudProgress.displayName = lbName;
+        cloudProgress.elo = lbElo;
+        cloudProgress.puzzleRating = lbPuzzle;
+
+        // Reconcile private users/{uid} if admin changed rating or name on leaderboard/{uid}
+        const userElo = clampRating(Number(data.elo ?? 1100));
+        const userPuzzle = clampRating(Number(data.puzzleRating ?? 1100));
+        if (userElo !== lbElo || userPuzzle !== lbPuzzle) {
+          try {
+            const syncBatch = writeBatch(db);
+            syncBatch.update(userRef, {
+              elo: lbElo,
+              puzzleRating: lbPuzzle,
+              updatedAt: serverTimestamp(),
+            });
+            syncBatch.update(doc(db, 'leaderboard', user.uid), {
+              elo: lbElo,
+              puzzleRating: lbPuzzle,
+              updatedAt: serverTimestamp(),
+            });
+            await syncBatch.commit();
+          } catch {
+            // Non-fatal: next explicit sync will retry
+          }
         }
       } else {
         await setDoc(doc(db, 'leaderboard', user.uid), {
@@ -237,15 +263,48 @@ export async function ensureUserCloudProfile(user: User, localProgress: UserProg
 }
 
 export async function syncProgressToCloud(uid: string, progress: UserProgress): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
+    return;
+  }
   const normalized = normalizePeriods(progress);
-  const clampedElo = clampRating(normalized.elo);
-  const clampedPuzzle = clampRating(normalized.puzzleRating);
+  const targetElo = clampRating(normalized.elo);
+  const targetPuzzle = clampRating(normalized.puzzleRating);
 
   try {
+    const userRef = doc(db, 'users', uid);
+    const lbRef = doc(db, 'leaderboard', uid);
+    const [userSnap, lbSnap] = await Promise.all([getDoc(userRef), getDoc(lbRef)]);
+    if (!userSnap.exists() || !lbSnap.exists()) {
+      return;
+    }
+
+    const lbData = lbSnap.data();
+    const prevElo = clampRating(Number(lbData.elo ?? 1100));
+    const prevPuzzle = clampRating(Number(lbData.puzzleRating ?? 1100));
+    const prevWins = Math.max(0, Math.round(Number(lbData.wins ?? 0)));
+    const prevLosses = Math.max(0, Math.round(Number(lbData.losses ?? 0)));
+    const prevDraws = Math.max(0, Math.round(Number(lbData.draws ?? 0)));
+    const prevPuzzlesSolved = Math.max(0, Math.round(Number(lbData.puzzlesSolved ?? 0)));
+
+    // Guarantee bounded +/-200 deltas and monotonic counter steps required by security rules
+    const nextElo = clampRating(Math.max(prevElo - 200, Math.min(prevElo + 200, targetElo)));
+    const nextPuzzle = clampRating(Math.max(prevPuzzle - 200, Math.min(prevPuzzle + 200, targetPuzzle)));
+    const nextWins = Math.max(prevWins, Math.min(prevWins + 5, Math.min(100000, Math.round(normalized.wins))));
+    const nextLosses = Math.max(prevLosses, Math.min(prevLosses + 5, Math.min(100000, Math.round(normalized.losses))));
+    const nextDraws = Math.max(prevDraws, Math.min(prevDraws + 5, Math.min(100000, Math.round(normalized.draws))));
+    const nextPuzzlesSolved = Math.max(
+      prevPuzzlesSolved,
+      Math.min(prevPuzzlesSolved + 5, Math.min(100000, normalized.solvedPuzzleIds.length))
+    );
+    const safeName =
+      typeof lbData.displayName === 'string' && lbData.displayName.trim().length >= 2
+        ? sanitizeDisplayName(lbData.displayName)
+        : sanitizeDisplayName(normalized.displayName);
+
     const batch = writeBatch(db);
-    batch.update(doc(db, 'users', uid), {
-      elo: clampedElo,
-      puzzleRating: clampedPuzzle,
+    batch.update(userRef, {
+      elo: nextElo,
+      puzzleRating: nextPuzzle,
       solvedPuzzleIds: normalized.solvedPuzzleIds.slice(0, 200),
       completedLessonIds: normalized.completedLessonIds.slice(0, 100),
       weeklyPeriodKey: normalized.weeklyPeriodKey.slice(0, 16),
@@ -254,15 +313,15 @@ export async function syncProgressToCloud(uid: string, progress: UserProgress): 
       monthlySolvedIds: normalized.monthlySolvedIds.slice(0, 50),
       updatedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'leaderboard', uid), {
-      displayName: sanitizeDisplayName(normalized.displayName),
-      rankTitle: getRankTitle(clampedElo),
-      elo: clampedElo,
-      puzzleRating: clampedPuzzle,
-      wins: Math.max(0, Math.min(100000, normalized.wins)),
-      losses: Math.max(0, Math.min(100000, normalized.losses)),
-      draws: Math.max(0, Math.min(100000, normalized.draws)),
-      puzzlesSolved: Math.min(100000, normalized.solvedPuzzleIds.length),
+    batch.update(lbRef, {
+      displayName: safeName,
+      rankTitle: getRankTitle(nextElo),
+      elo: nextElo,
+      puzzleRating: nextPuzzle,
+      wins: nextWins,
+      losses: nextLosses,
+      draws: nextDraws,
+      puzzlesSolved: nextPuzzlesSolved,
       weeklySolved: Math.min(1000, normalized.weeklySolvedIds.length),
       monthlySolved: Math.min(1000, normalized.monthlySolvedIds.length),
       updatedAt: serverTimestamp(),
@@ -279,6 +338,9 @@ export async function updatePreferencesInCloud(
   boardTheme: BoardTheme,
   soundEnabled: boolean
 ): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
+    return;
+  }
   const safeName = sanitizeDisplayName(displayName);
   try {
     const batch = writeBatch(db);
@@ -299,6 +361,9 @@ export async function updatePreferencesInCloud(
 }
 
 export async function recordMatchInCloud(uid: string, match: Omit<MatchRecord, 'matchId' | 'uid' | 'createdAtMs'>): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
+    return;
+  }
   const matchId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   try {
     await setDoc(doc(db, 'match_history', matchId), {

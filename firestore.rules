@@ -372,7 +372,8 @@ service cloud.firestore {
           (
             isNotBanned()
             && isOwner(userId)
-            && isValidLeaderboardEntry(incoming())
+            && isValidLeaderboardShape(incoming())
+            && incoming().uid == request.auth.uid
             && incoming().isPublic == existing().isPublic
             && (
               // Action: Update Display Name / Preferences sync
@@ -444,8 +445,20 @@ service cloud.firestore {
               'weeklyPeriodKey', 'weeklySolvedIds', 'monthlyPeriodKey', 'monthlySolvedIds',
               'updatedAt'
             ])
-            && isBoundedDelta(incoming().elo, existing().elo, 200)
-            && isBoundedDelta(incoming().puzzleRating, existing().puzzleRating, 200)
+            && (
+              isBoundedDelta(incoming().elo, existing().elo, 200)
+              || (
+                exists(/databases/$(database)/documents/leaderboard/$(userId))
+                && incoming().elo == get(/databases/$(database)/documents/leaderboard/$(userId)).data.elo
+              )
+            )
+            && (
+              isBoundedDelta(incoming().puzzleRating, existing().puzzleRating, 200)
+              || (
+                exists(/databases/$(database)/documents/leaderboard/$(userId))
+                && incoming().puzzleRating == get(/databases/$(database)/documents/leaderboard/$(userId)).data.puzzleRating
+              )
+            )
             && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.elo == incoming().elo
             && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.puzzleRating == incoming().puzzleRating
           )

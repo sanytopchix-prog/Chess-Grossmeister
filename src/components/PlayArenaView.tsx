@@ -100,7 +100,10 @@ export const PlayArenaView: React.FC<Props> = ({
     subtitle: string;
     scoreLabel?: string;
     eloDelta: number | null;
+    winnerColor: Color | null;
+    isCheckmate: boolean;
   } | null>(null);
+  const [outcomeCardHidden, setOutcomeCardHidden] = useState(false);
 
   const [whiteTime, setWhiteTime] = useState<number | null>(600);
   const [blackTime, setBlackTime] = useState<number | null>(600);
@@ -239,6 +242,7 @@ export const PlayArenaView: React.FC<Props> = ({
       setLastMove(null);
       setCoachHint(null);
       setGameOverInfo(null);
+      setOutcomeCardHidden(false);
       setIsBotThinking(false);
 
       if (overrideOppId) setSelectedOpponentId(overrideOppId);
@@ -247,10 +251,16 @@ export const PlayArenaView: React.FC<Props> = ({
   );
 
   const finalizeGame = useCallback(
-    (result: 'win' | 'loss' | 'draw', title: string, subtitle: string, scoreLabel?: string) => {
+    (
+      result: 'win' | 'loss' | 'draw',
+      title: string,
+      subtitle: string,
+      opts?: { scoreLabel?: string; winnerColor?: Color | null; isCheckmate?: boolean }
+    ) => {
       if (matchReportedRef.current) return;
       matchReportedRef.current = true;
       setIsBotThinking(false);
+      setOutcomeCardHidden(false);
 
       if (result === 'win') playChessSound('win', soundEnabled);
       else if (result === 'loss') playChessSound('lose', soundEnabled);
@@ -269,7 +279,15 @@ export const PlayArenaView: React.FC<Props> = ({
           pgn: chessRef.current.pgn(),
         });
       }
-      setGameOverInfo({ kind: result, title, subtitle, scoreLabel, eloDelta });
+      setGameOverInfo({
+        kind: result,
+        title,
+        subtitle,
+        scoreLabel: opts?.scoreLabel,
+        eloDelta,
+        winnerColor: opts?.winnerColor ?? null,
+        isCheckmate: Boolean(opts?.isCheckmate),
+      });
     },
     [currentOpponent, onMatchFinished, playMode, playerColor, soundEnabled]
   );
@@ -284,28 +302,37 @@ export const PlayArenaView: React.FC<Props> = ({
         finalizeGame(
           'win',
           winnerColor === 'w' ? 'Победа белых!' : 'Победа чёрных!',
-          'Мат на доске.',
-          winnerColor === 'w' ? '1 — 0 · Триумф' : '0 — 1 · Триумф'
+          'Мат на доске',
+          {
+            scoreLabel: winnerColor === 'w' ? '1 — 0 · Победа' : '0 — 1 · Победа',
+            winnerColor,
+            isCheckmate: true,
+          }
         );
       } else {
         const playerWon = winnerColor === playerColor;
         finalizeGame(
           playerWon ? 'win' : 'loss',
-          playerWon ? 'Победа! Мат' : 'Поражение',
+          playerWon ? 'Победа!' : 'Поражение',
           playerWon
-            ? `Вы поставили мат сопернику ${currentOpponent.name}.`
-            : `${currentOpponent.name} поставил вам мат.`
+            ? `Мат сопернику ${currentOpponent.name}`
+            : `${currentOpponent.name} поставил мат`,
+          {
+            scoreLabel: winnerColor === 'w' ? '1 — 0' : '0 — 1',
+            winnerColor,
+            isCheckmate: true,
+          }
         );
       }
       return true;
     }
 
-    let drawReason = 'Ничья по правилам ФИДЕ.';
-    if (c.isStalemate()) drawReason = 'Пат — у стороны нет легальных ходов.';
-    else if (c.isThreefoldRepetition()) drawReason = 'Троекратное повторение позиции.';
-    else if (c.isInsufficientMaterial()) drawReason = 'Недостаточно материала для мата.';
+    let drawReason = 'Ничья по правилам ФИДЕ';
+    if (c.isStalemate()) drawReason = 'Пат';
+    else if (c.isThreefoldRepetition()) drawReason = 'Троекратное повторение';
+    else if (c.isInsufficientMaterial()) drawReason = 'Недостаточно фигур';
 
-    finalizeGame('draw', 'Ничья', drawReason);
+    finalizeGame('draw', 'Ничья', drawReason, { winnerColor: null, isCheckmate: false });
     return true;
   }, [currentOpponent.name, finalizeGame, playMode, playerColor]);
 
@@ -371,9 +398,9 @@ export const PlayArenaView: React.FC<Props> = ({
             const playerLost = playMode !== 'local' && playerColor === 'w';
             finalizeGame(
               playMode === 'local' ? 'win' : playerLost ? 'loss' : 'win',
-              playMode === 'local' ? 'Победа чёрных по времени' : playerLost ? 'Время истекло' : 'Победа по времени!',
-              'Флаг упал у белых.',
-              playMode === 'local' ? '0 — 1 · Триумф' : undefined
+              playMode === 'local' ? 'Победа чёрных' : playerLost ? 'Поражение' : 'Победа!',
+              'По времени (флаг упал у белых)',
+              { scoreLabel: '0 — 1', winnerColor: 'b', isCheckmate: false }
             );
             return 0;
           }
@@ -386,9 +413,9 @@ export const PlayArenaView: React.FC<Props> = ({
             const playerLost = playMode !== 'local' && playerColor === 'b';
             finalizeGame(
               playMode === 'local' ? 'win' : playerLost ? 'loss' : 'win',
-              playMode === 'local' ? 'Победа белых по времени' : playerLost ? 'Время истекло' : 'Победа по времени!',
-              'Флаг упал у чёрных.',
-              playMode === 'local' ? '1 — 0 · Триумф' : undefined
+              playMode === 'local' ? 'Победа белых' : playerLost ? 'Поражение' : 'Победа!',
+              'По времени (флаг упал у чёрных)',
+              { scoreLabel: '1 — 0', winnerColor: 'w', isCheckmate: false }
             );
             return 0;
           }
@@ -464,14 +491,20 @@ export const PlayArenaView: React.FC<Props> = ({
     if (gameOverInfo || moveList.length === 0) return;
     if (playMode === 'local') {
       const turn = chessRef.current.turn();
+      const winnerColor: Color = turn === 'w' ? 'b' : 'w';
       finalizeGame(
         'win',
         turn === 'w' ? 'Победа чёрных' : 'Победа белых',
-        turn === 'w' ? 'Белые сдались.' : 'Чёрные сдались.',
-        turn === 'w' ? '0 — 1 · Триумф' : '1 — 0 · Триумф'
+        turn === 'w' ? 'Белые сдались' : 'Чёрные сдались',
+        { scoreLabel: winnerColor === 'w' ? '1 — 0' : '0 — 1', winnerColor, isCheckmate: false }
       );
     } else {
-      finalizeGame('loss', 'Вы сдались', `Победа присуждена сопернику ${currentOpponent.name}.`);
+      const winnerColor: Color = playerColor === 'w' ? 'b' : 'w';
+      finalizeGame('loss', 'Поражение', 'Вы сдались', {
+        scoreLabel: winnerColor === 'w' ? '1 — 0' : '0 — 1',
+        winnerColor,
+        isCheckmate: false,
+      });
     }
   };
 
@@ -857,25 +890,69 @@ export const PlayArenaView: React.FC<Props> = ({
                     : null
                   : gameOverInfo?.kind || null
               }
+              winnerColor={
+                isOnlineActive
+                  ? onlineGs?.status === 'finished' && onlineGs.result && onlineGs.result.winner !== 'draw'
+                    ? onlineGs.result.winner
+                    : null
+                  : gameOverInfo?.winnerColor ?? null
+              }
+              isCheckmate={
+                isOnlineActive
+                  ? Boolean(onlineGs?.result?.reason && /мат/i.test(onlineGs.result.reason))
+                  : Boolean(gameOverInfo?.isCheckmate)
+              }
               highlightSquares={playMode !== 'online' && coachHint ? { from: coachHint.from, to: coachHint.to } : null}
               onMove={handlePlayerMove}
             />
 
             {/* End-of-game Overlay (AI / Local) */}
-            {!isOnlineActive && gameOverInfo && (
+            {!isOnlineActive && gameOverInfo && !outcomeCardHidden && (
               <GameOutcomeOverlay
                 kind={gameOverInfo.kind}
                 title={gameOverInfo.title}
                 subtitle={gameOverInfo.subtitle}
                 scoreLabel={gameOverInfo.scoreLabel}
                 eloDelta={gameOverInfo.eloDelta}
+                currentRating={playMode === 'local' ? null : playerElo}
+                leftPlayer={
+                  playMode === 'local'
+                    ? {
+                        name: 'Белые',
+                        won: gameOverInfo.winnerColor === 'w',
+                        draw: gameOverInfo.kind === 'draw',
+                      }
+                    : {
+                        name: playerName,
+                        elo: playerElo,
+                        won: gameOverInfo.kind === 'win',
+                        draw: gameOverInfo.kind === 'draw',
+                      }
+                }
+                rightPlayer={
+                  playMode === 'local'
+                    ? {
+                        name: 'Чёрные',
+                        won: gameOverInfo.winnerColor === 'b',
+                        draw: gameOverInfo.kind === 'draw',
+                      }
+                    : {
+                        name: currentOpponent.name,
+                        elo: currentOpponent.elo,
+                        imageUrl: currentOpponent.imageUrl,
+                        won: gameOverInfo.kind === 'loss',
+                        draw: gameOverInfo.kind === 'draw',
+                      }
+                }
+                lossSymbol={gameOverInfo.isCheckmate ? 'checkmate' : 'resign'}
                 primaryLabel="Сыграть снова"
                 onPrimaryAction={() => startNewGame()}
+                onInspectBoard={() => setOutcomeCardHidden(true)}
               />
             )}
 
             {/* End-of-game Overlay (Online Multiplayer) */}
-            {isOnlineActive && onlineGs && onlineGs.status === 'finished' && onlineGs.result && (
+            {isOnlineActive && onlineGs && onlineGs.status === 'finished' && onlineGs.result && !outcomeCardHidden && (
               <GameOutcomeOverlay
                 kind={
                   onlineGs.result.winner === 'draw'
@@ -892,7 +969,33 @@ export const PlayArenaView: React.FC<Props> = ({
                       : 'Поражение'
                 }
                 subtitle={onlineGs.result.reason}
+                scoreLabel={
+                  onlineGs.result.winner === 'draw'
+                    ? '½ — ½'
+                    : onlineGs.result.winner === 'w'
+                      ? '1 — 0'
+                      : '0 — 1'
+                }
                 eloDelta={onlineEloDelta}
+                currentRating={playerElo}
+                leftPlayer={{
+                  name: (onlineGs.yourColor === 'w' ? onlineGs.white?.name : onlineGs.black?.name) || playerName,
+                  elo: (onlineGs.yourColor === 'w' ? onlineGs.white?.elo : onlineGs.black?.elo) ?? playerElo,
+                  won: onlineGs.result.winner === onlineGs.yourColor,
+                  draw: onlineGs.result.winner === 'draw',
+                }}
+                rightPlayer={{
+                  name: (onlineGs.yourColor === 'w' ? onlineGs.black?.name : onlineGs.white?.name) || 'Соперник',
+                  elo: (onlineGs.yourColor === 'w' ? onlineGs.black?.elo : onlineGs.white?.elo) ?? 1100,
+                  won:
+                    onlineGs.result.winner !== 'draw' && onlineGs.result.winner !== onlineGs.yourColor,
+                  draw: onlineGs.result.winner === 'draw',
+                }}
+                lossSymbol={
+                  onlineGs.result.reason && /мат/i.test(onlineGs.result.reason)
+                    ? 'checkmate'
+                    : 'resign'
+                }
                 primaryLabel={
                   onlineGs.white && onlineGs.black
                     ? onlineGs.rematchOfferedBy === onlineGs.yourColor
@@ -908,9 +1011,32 @@ export const PlayArenaView: React.FC<Props> = ({
                 onPrimaryAction={
                   onlineGs.white && onlineGs.black ? online.requestRematch : online.leaveRoom
                 }
-                secondaryLabel={onlineGs.white && onlineGs.black ? 'Вернуться в лобби' : undefined}
+                secondaryLabel={onlineGs.white && onlineGs.black ? 'В лобби' : undefined}
                 onSecondaryAction={onlineGs.white && onlineGs.black ? online.leaveRoom : undefined}
+                onInspectBoard={() => setOutcomeCardHidden(true)}
               />
+            )}
+
+            {/* Compact Restore Results Bar when inspecting the final board */}
+            {activeEnded && outcomeCardHidden && (
+              <div className="max-w-[540px] mx-auto mt-2.5 flex items-center justify-center gap-2 animate-subpanel-in">
+                <button
+                  type="button"
+                  onClick={() => setOutcomeCardHidden(false)}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#212428] border border-slate-600 hover:border-[#81B64C] text-xs font-semibold text-white ui-press cursor-pointer"
+                >
+                  Показать итоги партии
+                </button>
+                {!isOnlineActive && (
+                  <button
+                    type="button"
+                    onClick={() => startNewGame()}
+                    className="min-h-[40px] px-4 rounded-xl bg-[#81B64C] hover:bg-[#91C45B] text-xs font-semibold text-white ui-press cursor-pointer"
+                  >
+                    Сыграть снова
+                  </button>
+                )}
+              </div>
             )}
           </div>
 

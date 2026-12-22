@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, Color, PieceSymbol, Square } from 'chess.js';
 import type { BoardTheme } from '../types/chess';
-import type { OutcomeKind } from '../utils/outcomeEffects';
+import { getKingBadges, type OutcomeKind } from '../utils/outcomeEffects';
 import {
   BoardPiece,
   parseFenPieces,
@@ -19,6 +19,8 @@ interface Props {
   lastMove?: { from: string; to: string } | null;
   highlightSquares?: { from?: string; to?: string } | null;
   outcome?: OutcomeKind | null;
+  winnerColor?: Color | null;
+  isCheckmate?: boolean;
   onMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean | void;
 }
 
@@ -67,6 +69,8 @@ export const ChessBoardView: React.FC<Props> = ({
   lastMove = null,
   highlightSquares = null,
   outcome = null,
+  winnerColor = null,
+  isCheckmate = false,
   onMove,
 }) => {
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
@@ -123,6 +127,22 @@ export const ChessBoardView: React.FC<Props> = ({
     }
     return null;
   }, [chess, turn]);
+
+  const kingBadges = useMemo(
+    () =>
+      getKingBadges({
+        fen,
+        outcome,
+        winnerColor,
+        isCheckmate,
+      }),
+    [fen, outcome, winnerColor, isCheckmate]
+  );
+
+  const losingKingSquare = useMemo(
+    () => kingBadges.find((b) => b.kind === 'loss')?.square || null,
+    [kingBadges]
+  );
 
   const displayRanks = orientation === 'w' ? RANKS : [...RANKS].reverse();
   const displayFiles = orientation === 'w' ? FILES : [...FILES].reverse();
@@ -285,9 +305,9 @@ export const ChessBoardView: React.FC<Props> = ({
         onPointerCancel={handlePointerCancel}
         className={`relative aspect-square w-full rounded-xl overflow-hidden shadow-[0_18px_45px_rgba(0,0,0,0.45)] border-2 touch-none transition-[border-color,box-shadow] duration-500 ${
           outcome === 'win'
-            ? 'board-outcome-win border-[#D4A853]/70'
+            ? 'board-outcome-win border-[#81B64C]/75'
             : outcome === 'loss'
-              ? 'board-outcome-loss border-rose-700/60'
+              ? 'board-outcome-loss border-[#CA3431]/70'
               : outcome === 'draw'
                 ? 'border-slate-400/60'
                 : 'border-[#253140]'
@@ -416,12 +436,55 @@ export const ChessBoardView: React.FC<Props> = ({
               >
                 <div
                   key={isLastMoved && lastMove ? `${lastMove.from}-${lastMove.to}` : 'idle'}
-                  className={`w-[86%] h-[86%] flex items-center justify-center ${
+                  className={`w-[86%] h-[86%] flex items-center justify-center transition-transform duration-500 ${
                     isLastMoved && !isBeingDragged ? 'animate-piece-settle' : ''
+                  } ${
+                    losingKingSquare === piece.square && piece.type === 'k'
+                      ? 'animate-board-king-tilt'
+                      : ''
                   }`}
                 >
                   <ChessPieceSvg type={piece.type} color={piece.color} />
                 </div>
+              </div>
+            );
+          })}
+
+          {/* Chess.com-style On-Board King Outcome Badges (Crown / # / Flag / ½) */}
+          {kingBadges.map((badge) => {
+            const { col, row } = squareToGridPosition(badge.square, orientation);
+            return (
+              <div
+                key={`badge-${badge.square}-${badge.symbol}`}
+                style={{
+                  width: '12.5%',
+                  height: '12.5%',
+                  transform: `translate3d(${col * 100}%, ${row * 100}%, 0)`,
+                }}
+                className="absolute top-0 left-0 z-25 pointer-events-none"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`absolute ${row === 0 ? 'top-0.5' : '-top-1'} ${col === 7 ? 'right-0.5' : '-right-1'} w-[44%] h-[44%] min-w-[22px] min-h-[22px] max-w-[30px] max-h-[30px] rounded-full border-2 border-[#1C2024] shadow-[0_3px_10px_rgba(0,0,0,0.45)] flex items-center justify-center text-white font-mono-tabular font-extrabold text-[11px] sm:text-xs animate-king-badge-pop ${
+                    badge.kind === 'win'
+                      ? 'bg-[#81B64C]'
+                      : badge.kind === 'loss'
+                        ? 'bg-[#CA3431]'
+                        : 'bg-[#8B8987]'
+                  }`}
+                >
+                  {badge.symbol === 'crown' ? (
+                    <svg viewBox="0 0 24 24" className="w-[62%] h-[62%]" fill="currentColor">
+                      <path d="M3 18L4.5 7.5L9.5 12L12 5L14.5 12L19.5 7.5L21 18H3Z" />
+                    </svg>
+                  ) : badge.symbol === 'checkmate' ? (
+                    '#'
+                  ) : badge.symbol === 'resign' ? (
+                    '×'
+                  ) : (
+                    '½'
+                  )}
+                </span>
               </div>
             );
           })}
