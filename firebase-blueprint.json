@@ -631,7 +631,9 @@
             "update_announcement",
             "delete_announcement",
             "grant_admin",
-            "revoke_admin"
+            "revoke_admin",
+            "reply_support_ticket",
+            "update_support_ticket"
           ]
         },
         "targetId": {
@@ -649,6 +651,80 @@
         }
       },
       "required": ["logId", "actorUid", "actorName", "action", "targetId", "details", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User-submitted support request with optional administrator reply.",
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["bug", "account", "feature", "other"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "answered", "closed"]
+        },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "adminReplierName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ticketId",
+        "uid",
+        "displayName",
+        "email",
+        "category",
+        "subject",
+        "message",
+        "status",
+        "adminReply",
+        "adminReplierName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -717,6 +793,12 @@
         "$ref": "#/entities/AdminLog"
       },
       "description": "Immutable administrative audit log."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": {
+        "$ref": "#/entities/SupportTicket"
+      },
+      "description": "Private support requests accessible to the ticket author and club administrators."
     }
   }
 }

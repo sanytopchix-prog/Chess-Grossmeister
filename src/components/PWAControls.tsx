@@ -5,11 +5,15 @@ import {
   Download,
   ExternalLink,
   FileDown,
+  RefreshCw,
   Smartphone,
+  Sparkles,
   WifiOff,
   X,
 } from 'lucide-react';
+import { useAppUpdate } from '../hooks/useAppUpdate';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
+import { APP_RELEASE_NOTES } from '../utils/appVersion';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, isInIframe, isLocalFile, install } = usePWAInstall();
@@ -193,4 +197,117 @@ export const OfflineIndicator: React.FC = () => {
       <span>Автономный режим — игра и задачи доступны офлайн</span>
     </div>
   );
+};
+
+export const VersionUpdateBanner: React.FC = () => {
+  const {
+    currentVersion,
+    updateAvailable,
+    remoteManifest,
+    whatsNewVisible,
+    isUpdating,
+    applyUpdate,
+    dismissUpdate,
+    dismissWhatsNew,
+  } = useAppUpdate();
+
+  if (updateAvailable) {
+    const targetVersion = remoteManifest?.version;
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-20 md:bottom-4 right-4 left-4 sm:left-auto sm:w-[370px] z-50 rounded-2xl bg-[#161F29]/95 backdrop-blur-md border border-[#D4A853]/70 shadow-[0_14px_40px_rgba(0,0,0,0.5)] p-4 text-slate-100 animate-panel-in"
+      >
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[#D4A853]/15 border border-[#D4A853]/40 flex items-center justify-center shrink-0">
+            <RefreshCw className={`w-4 h-4 text-[#D4A853] ${isUpdating ? 'animate-spin' : ''}`} />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-sm font-bold text-white leading-snug">
+              {targetVersion ? `Доступна версия ${targetVersion}` : 'Доступно обновление клуба'}
+            </p>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {remoteManifest?.title || 'Обновите приложение, чтобы получить новые улучшения и анимации.'}
+            </p>
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isUpdating}
+                onClick={applyUpdate}
+                className="min-h-[36px] px-3.5 rounded-lg bg-[#D4A853] hover:brightness-110 text-[#0E141B] text-xs font-bold flex items-center gap-1.5 ui-press cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isUpdating ? 'animate-spin' : ''}`} />
+                <span>{isUpdating ? 'Обновление...' : 'Обновить'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isUpdating}
+                onClick={dismissUpdate}
+                className="min-h-[36px] px-3 rounded-lg bg-[#0E141B] border border-slate-700 hover:border-slate-500 text-slate-300 text-xs font-semibold ui-press cursor-pointer disabled:opacity-60"
+              >
+                Позже
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Закрыть уведомление об обновлении"
+            onClick={dismissUpdate}
+            className="min-h-[30px] min-w-[30px] rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800/70 transition cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (whatsNewVisible) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-20 md:bottom-4 right-4 left-4 sm:left-auto sm:w-[380px] z-50 rounded-2xl bg-[#161F29]/95 backdrop-blur-md border border-[#26C2A3]/55 shadow-[0_14px_40px_rgba(0,0,0,0.5)] p-4 text-slate-100 animate-panel-in"
+      >
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[#26C2A3]/15 border border-[#26C2A3]/40 flex items-center justify-center shrink-0">
+            <Sparkles className="w-4 h-4 text-[#26C2A3]" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <p className="text-sm font-bold text-white leading-snug">
+                Что нового · v{currentVersion}
+              </p>
+            </div>
+            <p className="text-xs font-semibold text-[#D4A853]">{APP_RELEASE_NOTES.title}</p>
+            <ul className="space-y-1 text-xs text-slate-300 leading-relaxed list-disc pl-4">
+              {APP_RELEASE_NOTES.highlights.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+            <div className="pt-1.5">
+              <button
+                type="button"
+                onClick={dismissWhatsNew}
+                className="min-h-[34px] px-3.5 rounded-lg bg-[#26C2A3] hover:brightness-110 text-[#0E141B] text-xs font-bold ui-press cursor-pointer"
+              >
+                Отлично
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Закрыть список изменений"
+            onClick={dismissWhatsNew}
+            className="min-h-[30px] min-w-[30px] rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800/70 transition cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
 };

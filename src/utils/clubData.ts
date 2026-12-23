@@ -5,6 +5,7 @@ import type {
   TournamentFormat,
   TournamentStatus,
 } from '../types/chess.ts';
+import { formatTimeControlShort } from './timeControls.ts';
 
 export interface ReplayData {
   valid: boolean;
@@ -166,7 +167,5 @@ export function formatTournamentStatusLabel(status: TournamentStatus): string {
 }
 
 export function formatTimeControlLabel(tc: TimeControlId): string {
-  if (tc === 'blitz_5') return '5 мин';
-  if (tc === 'rapid_10') return '10 мин';
-  return 'Без часов';
+  return formatTimeControlShort(tc);
 }

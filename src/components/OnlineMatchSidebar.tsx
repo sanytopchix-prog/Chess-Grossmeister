@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Flag, Handshake, LogOut, MessageSquare, RotateCw, Send, Volume2, VolumeX } from 'lucide-react';
 import type { OnlineGameState } from '../types/chess';
+import { formatTimeControlShort } from '../utils/timeControls';
 
 interface Props {
   gameState: OnlineGameState;
+  pingMs?: number | null;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onFlipBoard: () => void;
@@ -18,6 +20,7 @@ const QUICK_PHRASES = ['Удачи!', 'Хороший ход!', 'Спасибо 
 
 export const OnlineMatchSidebar: React.FC<Props> = ({
   gameState,
+  pingMs = null,
   soundEnabled,
   onToggleSound,
   onFlipBoard,
@@ -50,9 +53,12 @@ export const OnlineMatchSidebar: React.FC<Props> = ({
       {/* Match Controls Card */}
       <div className="bg-[#161F29] border border-slate-800 rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-          <span>
+          <span className="truncate">
             Стол <span className="font-mono-tabular font-semibold text-white">{gameState.roomId}</span>
-            {' · '}Партия #{gameState.gameNumber}
+            {' · '}{formatTimeControlShort(gameState.timeControl)}
+            {pingMs !== null && (
+              <span className="ml-1.5 font-mono-tabular text-emerald-400">{pingMs} мс</span>
+            )}
           </span>
           <button
             type="button"

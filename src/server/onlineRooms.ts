@@ -8,6 +8,7 @@ import type {
   OnlineRoomSummary,
   TimeControlId,
 } from '../types/chess.ts';
+import { getTimeControlConfig, normalizeTimeControlId } from '../utils/timeControls.ts';
 
 export interface QueueEntry {
   clientId: string;
@@ -50,9 +51,11 @@ interface InternalRoom {
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function timeControlSeconds(tc: TimeControlId): number | null {
-  if (tc === 'blitz_5') return 300;
-  if (tc === 'rapid_10') return 600;
-  return null;
+  return getTimeControlConfig(tc).seconds;
+}
+
+function timeControlIncrementMs(tc: TimeControlId): number {
+  return getTimeControlConfig(tc).incrementSeconds * 1000;
 }
 
 function sanitizeName(name: string): string {
@@ -114,16 +117,19 @@ export class OnlineRoomManager {
     let blitz_5 = 0;
     let rapid_10 = 0;
     let unlimited = 0;
+    const byControl: Partial<Record<TimeControlId, number>> = {};
     for (const entry of this.queue) {
+      byControl[entry.timeControl] = (byControl[entry.timeControl] || 0) + 1;
       if (entry.timeControl === 'blitz_5') blitz_5 += 1;
       else if (entry.timeControl === 'unlimited') unlimited += 1;
-      else rapid_10 += 1;
+      else if (entry.timeControl === 'rapid_10') rapid_10 += 1;
     }
     return {
       blitz_5,
       rapid_10,
       unlimited,
       total: this.queue.length,
+      byControl,
     };
   }
 
@@ -159,10 +165,7 @@ export class OnlineRoomManager {
     this.pruneExpiredRooms(now);
     this.cancelMatchmaking(params.clientId);
 
-    const tc: TimeControlId =
-      params.timeControl === 'blitz_5' || params.timeControl === 'unlimited'
-        ? params.timeControl
-        : 'rapid_10';
+    const tc: TimeControlId = normalizeTimeControlId(params.timeControl);
     const cleanName = sanitizeName(params.name);
     const cleanElo = sanitizeElo(params.elo);
     const cleanUid = params.uid ? String(params.uid).slice(0, 128) : null;
@@ -293,10 +296,7 @@ export class OnlineRoomManager {
 
     const roomId = generateRoomCode(this.rooms);
     const token = generateToken();
-    const tc: TimeControlId =
-      params.timeControl === 'blitz_5' || params.timeControl === 'unlimited'
-        ? params.timeControl
-        : 'rapid_10';
+    const tc: TimeControlId = normalizeTimeControlId(params.timeControl);
     const baseSec = timeControlSeconds(tc);
     const baseMs = baseSec === null ? null : baseSec * 1000;
 
@@ -462,6 +462,16 @@ export class OnlineRoomManager {
       });
       if (!move) {
         return { ok: false, error: 'Невозможный ход.' };
+      }
+
+      // Award Fischer increment after a valid move (on timed games once clocks run)
+      const incMs = timeControlIncrementMs(room.timeControl);
+      if (incMs > 0 && room.turnStartedAtMs !== null) {
+        if (color === 'w' && room.whiteTimeMs !== null) {
+          room.whiteTimeMs += incMs;
+        } else if (color === 'b' && room.blackTimeMs !== null) {
+          room.blackTimeMs += incMs;
+        }
       }
 
       room.lastMove = { from: move.from, to: move.to };
@@ -751,6 +761,7 @@ export class OnlineRoomManager {
       black: toPublicPlayer(room.black),
       whiteTimeMs,
       blackTimeMs,
+      incrementSeconds: getTimeControlConfig(room.timeControl).incrementSeconds,
       serverNowMs: nowMs,
       turnStartedAtMs: room.turnStartedAtMs,
       drawOfferedBy: room.drawOfferedBy,

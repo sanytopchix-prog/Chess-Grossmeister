@@ -490,6 +490,189 @@
   background: rgba(148, 163, 184, 0.45);
 }
 
+/* Chess.com-style move classification & special move animations */
+@keyframes moveBadgePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.25) translate3d(0, 6px, 0);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.2) translate3d(0, -1px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes moveBadgeWobble {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(-14deg);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.16) rotate(9deg);
+  }
+  64% {
+    transform: scale(0.96) rotate(-6deg);
+  }
+  84% {
+    transform: scale(1.03) rotate(3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes brilliantRingBurst {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.32);
+    border-width: 5px;
+  }
+  65% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.05);
+    border-width: 1px;
+  }
+}
+
+@keyframes brilliantSparkle {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.3) rotate(45deg);
+  }
+  22% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(var(--tx, 26px), var(--ty, -26px), 0) scale(1.15) rotate(var(--rot, 180deg));
+  }
+}
+
+@keyframes greatRingPulse {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+
+@keyframes blunderRingFlash {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.55);
+  }
+  45% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+@keyframes captureImpactRing {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.52);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+
+@keyframes castleTrailGlow {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  35% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+
+@keyframes promotionBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.4) translate3d(0, 8px, 0);
+  }
+  32% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85) translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes pieceBrilliantGlow {
+  0% {
+    filter: drop-shadow(0 0 0 rgba(38, 194, 163, 0));
+  }
+  35% {
+    filter: drop-shadow(0 0 12px rgba(38, 194, 163, 0.9));
+  }
+  100% {
+    filter: drop-shadow(0 0 0 rgba(38, 194, 163, 0));
+  }
+}
+
+.animate-move-badge-pop {
+  animation: moveBadgePop 360ms var(--ease-spring) both;
+}
+
+.animate-move-badge-wobble {
+  animation: moveBadgeWobble 480ms var(--ease-out-expo) both;
+}
+
+.animate-brilliant-ring {
+  animation: brilliantRingBurst 760ms var(--ease-out-expo) both;
+}
+
+.animate-brilliant-spark {
+  animation: brilliantSparkle 780ms var(--ease-out-expo) both;
+}
+
+.animate-great-ring {
+  animation: greatRingPulse 600ms var(--ease-out-expo) both;
+}
+
+.animate-blunder-ring {
+  animation: blunderRingFlash 620ms var(--ease-silk) both;
+}
+
+.animate-capture-burst {
+  animation: captureImpactRing 380ms var(--ease-out-expo) both;
+}
+
+.animate-castle-glow {
+  animation: castleTrailGlow 680ms var(--ease-out-expo) both;
+}
+
+.animate-promotion-burst {
+  animation: promotionBurst 720ms var(--ease-out-expo) both;
+}
+
+.animate-piece-brilliant {
+  animation: pieceBrilliantGlow 920ms var(--ease-silk) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

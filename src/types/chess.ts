@@ -1,8 +1,36 @@
-export type AppTab = 'play' | 'teachers' | 'puzzles' | 'club' | 'leaderboard' | 'admin';
+export type AppTab = 'play' | 'teachers' | 'puzzles' | 'club' | 'leaderboard' | 'support' | 'admin';
 
 export type BoardTheme = 'walnut' | 'emerald' | 'slate';
 
-export type TimeControlId = 'blitz_5' | 'rapid_10' | 'unlimited';
+export type ExtendedBoardTheme =
+  | 'walnut'
+  | 'emerald'
+  | 'slate'
+  | 'wood_classic'
+  | 'ocean'
+  | 'graphite'
+  | 'royal';
+
+export type PieceStyle = 'classic' | 'neo' | 'outline' | 'royal';
+
+export type GameVariant =
+  | 'classic'
+  | 'chess960'
+  | 'three_check'
+  | 'handicap_q'
+  | 'handicap_r'
+  | 'handicap_n';
+
+export type TimeControlId =
+  | 'bullet_1'
+  | 'bullet_2_1'
+  | 'blitz_3'
+  | 'blitz_3_2'
+  | 'blitz_5'
+  | 'rapid_10'
+  | 'rapid_15_10'
+  | 'classical_30'
+  | 'unlimited';
 
 export interface BotProfile {
   id: string;
@@ -163,6 +191,7 @@ export interface OnlineGameState {
   black: OnlinePlayerInfo | null;
   whiteTimeMs: number | null;
   blackTimeMs: number | null;
+  incrementSeconds?: number;
   serverNowMs: number;
   turnStartedAtMs: number | null;
   drawOfferedBy: 'w' | 'b' | null;
@@ -179,6 +208,7 @@ export interface MatchmakingQueueStats {
   rapid_10: number;
   unlimited: number;
   total: number;
+  byControl?: Partial<Record<TimeControlId, number>>;
 }
 
 export type FriendshipStatus = 'pending' | 'accepted';
@@ -276,7 +306,9 @@ export type AdminLogAction =
   | 'update_announcement'
   | 'delete_announcement'
   | 'grant_admin'
-  | 'revoke_admin';
+  | 'revoke_admin'
+  | 'reply_support_ticket'
+  | 'update_support_ticket';
 
 export interface AdminLogRecord {
   logId: string;
@@ -286,4 +318,22 @@ export interface AdminLogRecord {
   targetId: string;
   details: string;
   createdAtMs: number;
+}
+
+export type SupportTicketCategory = 'bug' | 'account' | 'feature' | 'other';
+export type SupportTicketStatus = 'open' | 'answered' | 'closed';
+
+export interface SupportTicketRecord {
+  ticketId: string;
+  uid: string;
+  displayName: string;
+  email: string;
+  category: SupportTicketCategory;
+  subject: string;
+  message: string;
+  status: SupportTicketStatus;
+  adminReply: string;
+  adminReplierName: string;
+  createdAtMs: number;
+  updatedAtMs: number;
 }

@@ -6,15 +6,16 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { GraduationCap, Puzzle, Shield, Swords, Trophy, Users } from 'lucide-react';
+import { GraduationCap, LifeBuoy, Puzzle, Shield, Swords, Trophy, Users } from 'lucide-react';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AuthModal } from './components/AuthModal';
 import { ClubHubView } from './components/ClubHubView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { MatchReplayModal, type ReplaySource } from './components/MatchReplayModal';
 import { PlayArenaView } from './components/PlayArenaView';
-import { OfflineIndicator } from './components/PWAControls';
+import { OfflineIndicator, VersionUpdateBanner } from './components/PWAControls';
 import { PuzzlesHubView } from './components/PuzzlesHubView';
+import { SupportView } from './components/SupportView';
 import { TeachersAcademyView } from './components/TeachersAcademyView';
 import { auth } from './firebase';
 import {
@@ -68,18 +69,26 @@ import {
   syncProgressToCloud,
   updatePreferencesInCloud,
 } from './services/ratingService';
+import {
+  adminFetchAllSupportTickets,
+  adminReplySupportTicket,
+  createSupportTicket,
+  fetchUserSupportTickets,
+} from './services/supportService';
 import type {
   AdminLogRecord,
   AdminRoleRecord,
   AnnouncementRecord,
   AppTab,
   BannedUserRecord,
-  BoardTheme,
   ChessPuzzle,
+  ExtendedBoardTheme,
   FriendshipRecord,
   LeaderboardEntry,
   MatchRecord,
+  PieceStyle,
   SavedGameRecord,
+  SupportTicketRecord,
   TournamentParticipantRecord,
   TournamentRecord,
   TournamentStatus,
@@ -88,6 +97,12 @@ import type {
 import type { AdminPlayerEditDraft, AnnouncementDraft } from './utils/adminValidation';
 import type { TournamentDraft } from './utils/clubData';
 import { formatFirebaseAuthError } from './utils/authErrors';
+import {
+  loadCustomizationPreferences,
+  saveCustomizationPreferences,
+  toCloudBoardTheme,
+} from './utils/customization';
+import type { SupportReplyDraft, SupportTicketDraft } from './utils/supportValidation';
 
 const BASE_NAV_ITEMS: { id: AppTab; label: string; icon: typeof Swords }[] = [
   { id: 'play', label: 'Играть', icon: Swords },
@@ -96,6 +111,12 @@ const BASE_NAV_ITEMS: { id: AppTab; label: string; icon: typeof Swords }[] = [
   { id: 'club', label: 'Клуб', icon: Users },
   { id: 'leaderboard', label: 'Рейтинг', icon: Trophy },
 ];
+
+const SUPPORT_NAV_ITEM: { id: AppTab; label: string; icon: typeof Swords } = {
+  id: 'support',
+  label: 'Поддержка',
+  icon: LifeBuoy,
+};
 
 const ADMIN_NAV_ITEM: { id: AppTab; label: string; icon: typeof Swords } = {
   id: 'admin',
@@ -124,6 +145,12 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [progress, setProgress] = useState<UserProgress>(() => loadLocalProgress());
+  const [extendedBoardTheme, setExtendedBoardTheme] = useState<ExtendedBoardTheme>(
+    () => loadCustomizationPreferences(loadLocalProgress().boardTheme).boardTheme
+  );
+  const [pieceStyle, setPieceStyle] = useState<PieceStyle>(
+    () => loadCustomizationPreferences(loadLocalProgress().boardTheme).pieceStyle
+  );
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
   const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
@@ -139,6 +166,10 @@ export default function App() {
   const [savedGamesLoading, setSavedGamesLoading] = useState(false);
   const [replaySource, setReplaySource] = useState<ReplaySource | null>(null);
 
+  const [userTickets, setUserTickets] = useState<SupportTicketRecord[]>([]);
+  const [userTicketsLoading, setUserTicketsLoading] = useState(false);
+  const [adminTickets, setAdminTickets] = useState<SupportTicketRecord[]>([]);
+
   const [isAdmin, setIsAdmin] = useState(false);
   const [isRootOwner, setIsRootOwner] = useState(false);
   const [banRecord, setBanRecord] = useState<BannedUserRecord | null>(null);
@@ -151,7 +182,15 @@ export default function App() {
 
   const isFileMode = typeof window !== 'undefined' && window.location.protocol === 'file:';
 
-  const navItems = useMemo(
+  const desktopNavItems = useMemo(
+    () =>
+      isAdmin
+        ? [...BASE_NAV_ITEMS, SUPPORT_NAV_ITEM, ADMIN_NAV_ITEM]
+        : [...BASE_NAV_ITEMS, SUPPORT_NAV_ITEM],
+    [isAdmin]
+  );
+
+  const mobileNavItems = useMemo(
     () => (isAdmin ? [...BASE_NAV_ITEMS, ADMIN_NAV_ITEM] : BASE_NAV_ITEMS),
     [isAdmin]
   );
@@ -187,22 +226,37 @@ export default function App() {
     }
   }, [isFileMode]);
 
+  const loadUserSupportTickets = useCallback(async () => {
+    if (isFileMode || !user?.uid) return;
+    setUserTicketsLoading(true);
+    try {
+      const rows = await fetchUserSupportTickets(user.uid);
+      setUserTickets(rows);
+    } catch (err) {
+      console.error('Support tickets fetch failed:', err);
+    } finally {
+      setUserTicketsLoading(false);
+    }
+  }, [isFileMode, user?.uid]);
+
   const loadAdminDashboard = useCallback(async () => {
     if (isFileMode || !isAdmin) return;
     setAdminLoading(true);
     try {
-      const [roles, bans, anns, logs, tourns] = await Promise.all([
+      const [roles, bans, anns, logs, tourns, tickets] = await Promise.all([
         fetchAdminRoles(),
         fetchBannedUsers(),
         fetchAnnouncements(20),
         fetchAdminLogs(),
         fetchTournaments(),
+        adminFetchAllSupportTickets(),
       ]);
       setAdminRoles(roles);
       setBannedUsers(bans);
       setAnnouncements(anns);
       setAdminLogs(logs);
       setTournaments(tourns);
+      setAdminTickets(tickets);
     } catch (err) {
       console.error('Admin dashboard fetch failed:', err);
     } finally {
@@ -269,6 +323,8 @@ export default function App() {
         setAdminRoles([]);
         setBannedUsers([]);
         setAdminLogs([]);
+        setAdminTickets([]);
+        setUserTickets([]);
         setMatchHistory([]);
         setFriendships([]);
         setSavedGames([]);
@@ -327,6 +383,13 @@ export default function App() {
       }
     }
   }, [activeTab, isFileMode, loadAnnouncements, loadTournamentsList, user?.uid]);
+
+  // Load user support tickets when entering Support tab
+  useEffect(() => {
+    if (activeTab === 'support' && user?.uid && !isFileMode) {
+      loadUserSupportTickets();
+    }
+  }, [activeTab, isFileMode, loadUserSupportTickets, user?.uid]);
 
   // Load admin console data when opening Admin tab
   useEffect(() => {
@@ -515,13 +578,21 @@ export default function App() {
     [persistProgress, progress]
   );
 
-  const handleChangeBoardTheme = (theme: BoardTheme) => {
-    const next = { ...progress, boardTheme: theme };
+  const handleChangeBoardTheme = (theme: ExtendedBoardTheme) => {
+    setExtendedBoardTheme(theme);
+    saveCustomizationPreferences({ boardTheme: theme });
+    const cloudTheme = toCloudBoardTheme(theme);
+    const next = { ...progress, boardTheme: cloudTheme };
     setProgress(next);
     saveLocalProgress(next);
-    if (user) {
-      updatePreferencesInCloud(user.uid, next.displayName, theme, next.soundEnabled).catch(() => {});
+    if (user?.emailVerified) {
+      updatePreferencesInCloud(user.uid, next.displayName, cloudTheme, next.soundEnabled).catch(() => {});
     }
+  };
+
+  const handleChangePieceStyle = (style: PieceStyle) => {
+    setPieceStyle(style);
+    saveCustomizationPreferences({ pieceStyle: style });
   };
 
   const handleToggleSound = () => {
@@ -835,6 +906,35 @@ export default function App() {
     [loadAdminDashboard, progress.displayName, user]
   );
 
+  const handleSubmitSupportTicket = useCallback(
+    async (draft: SupportTicketDraft) => {
+      if (!user) return;
+      const created = await createSupportTicket({
+        uid: user.uid,
+        displayName: progress.displayName,
+        email: user.email || '',
+        draft,
+      });
+      setUserTickets((prev) => [created, ...prev]);
+    },
+    [progress.displayName, user]
+  );
+
+  const handleAdminReplySupportTicket = useCallback(
+    async (ticketId: string, subject: string, draft: SupportReplyDraft) => {
+      if (!user) return;
+      await adminReplySupportTicket({
+        actorUid: user.uid,
+        actorName: progress.displayName,
+        ticketId,
+        subject,
+        draft,
+      });
+      await loadAdminDashboard();
+    },
+    [loadAdminDashboard, progress.displayName, user]
+  );
+
   return (
     <div className="min-h-screen bg-[#0E141B] text-[#F1F5F9] flex flex-col">
       {/* Three-Zone Top Bar */}
@@ -849,9 +949,9 @@ export default function App() {
             Гроссмейстер
           </button>
 
-          {/* Zone 2: 4 concise single-line text nav links (Desktop) */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
-            {navItems.map((item) => {
+          {/* Zone 2: concise single-line text nav links (Desktop) */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+            {desktopNavItems.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
@@ -870,8 +970,22 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Support icon on mobile + primary action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('support')}
+              aria-label="Служба поддержки"
+              title="Служба поддержки"
+              className={`md:hidden min-h-[40px] min-w-[40px] rounded-lg border flex items-center justify-center ui-press cursor-pointer ${
+                activeTab === 'support'
+                  ? 'bg-[#D4A853]/15 border-[#D4A853] text-[#D4A853]'
+                  : 'bg-[#161F29] border-slate-700 text-slate-300 hover:text-white'
+              }`}
+            >
+              <LifeBuoy className="w-4 h-4" />
+            </button>
+
             {user ? (
               <button
                 type="button"
@@ -942,11 +1056,13 @@ export default function App() {
               playerName={progress.displayName}
               playerElo={progress.elo}
               uid={user?.uid || null}
-              boardTheme={progress.boardTheme}
+              boardTheme={extendedBoardTheme}
+              pieceStyle={pieceStyle}
               soundEnabled={progress.soundEnabled}
               initialOpponentId={sparringOpponentId}
               initialRoomCode={initialRoomCode}
               onChangeBoardTheme={handleChangeBoardTheme}
+              onChangePieceStyle={handleChangePieceStyle}
               onToggleSound={handleToggleSound}
               onMatchFinished={handleMatchFinished}
             />
@@ -954,7 +1070,8 @@ export default function App() {
 
           {activeTab === 'teachers' && (
             <TeachersAcademyView
-              boardTheme={progress.boardTheme}
+              boardTheme={extendedBoardTheme}
+              pieceStyle={pieceStyle}
               soundEnabled={progress.soundEnabled}
               completedLessonIds={progress.completedLessonIds}
               onCompleteLesson={handleCompleteLesson}
@@ -964,7 +1081,8 @@ export default function App() {
 
           {activeTab === 'puzzles' && (
             <PuzzlesHubView
-              boardTheme={progress.boardTheme}
+              boardTheme={extendedBoardTheme}
+              pieceStyle={pieceStyle}
               soundEnabled={progress.soundEnabled}
               puzzleRating={progress.puzzleRating}
               solvedPuzzleIds={progress.solvedPuzzleIds}
@@ -1028,6 +1146,21 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'support' && (
+            <SupportView
+              isAuthenticated={Boolean(user)}
+              emailVerified={Boolean(user?.emailVerified)}
+              isFileMode={isFileMode}
+              bannedReason={banRecord?.reason || null}
+              playerName={progress.displayName}
+              tickets={userTickets}
+              loading={userTicketsLoading}
+              onSignIn={handleSignIn}
+              onRefresh={loadUserSupportTickets}
+              onSubmitTicket={handleSubmitSupportTicket}
+            />
+          )}
+
           {activeTab === 'admin' && user && isAdmin && (
             <AdminPanelView
               currentUid={user.uid}
@@ -1039,6 +1172,7 @@ export default function App() {
               admins={adminRoles}
               bannedUsers={bannedUsers}
               announcements={announcements}
+              supportTickets={adminTickets}
               logs={adminLogs}
               onRefresh={loadAdminDashboard}
               onUpdatePlayer={handleAdminUpdatePlayer}
@@ -1055,6 +1189,7 @@ export default function App() {
               onPublishStarterNews={handleAdminPublishStarterNews}
               onToggleAnnouncementPin={handleAdminToggleAnnouncementPin}
               onDeleteAnnouncement={handleAdminDeleteAnnouncement}
+              onReplySupportTicket={handleAdminReplySupportTicket}
             />
           )}
         </div>
@@ -1066,7 +1201,7 @@ export default function App() {
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0E141B]/95 backdrop-blur-md border-t border-slate-800 pb-safe"
       >
         <div className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} h-16 items-center`}>
-          {navItems.map((item) => {
+          {mobileNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -1094,7 +1229,8 @@ export default function App() {
 
       <MatchReplayModal
         source={replaySource}
-        boardTheme={progress.boardTheme}
+        boardTheme={extendedBoardTheme}
+        pieceStyle={pieceStyle}
         isAuthenticated={Boolean(user)}
         alreadySavedMatchIds={alreadySavedMatchIds}
         onClose={() => setReplaySource(null)}
@@ -1113,6 +1249,7 @@ export default function App() {
       />
 
       <OfflineIndicator />
+      <VersionUpdateBanner />
     </div>
   );
 }

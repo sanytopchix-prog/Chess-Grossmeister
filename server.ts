@@ -17,10 +17,35 @@ interface ClientSocketMeta {
   ws: WebSocket;
   roomId: string | null;
   playerToken: string | null;
+  isAlive: boolean;
 }
 
 const roomManager = new OnlineRoomManager();
 const clients = new Set<ClientSocketMeta>();
+const clientsById = new Map<string, ClientSocketMeta>();
+const roomClients = new Map<string, Set<ClientSocketMeta>>();
+
+function attachClientToRoom(meta: ClientSocketMeta, roomId: string) {
+  if (meta.roomId && meta.roomId !== roomId) {
+    detachClientFromRoom(meta);
+  }
+  meta.roomId = roomId;
+  let set = roomClients.get(roomId);
+  if (!set) {
+    set = new Set();
+    roomClients.set(roomId, set);
+  }
+  set.add(meta);
+}
+
+function detachClientFromRoom(meta: ClientSocketMeta) {
+  if (!meta.roomId) return;
+  const set = roomClients.get(meta.roomId);
+  if (set) {
+    set.delete(meta);
+    if (set.size === 0) roomClients.delete(meta.roomId);
+  }
+}
 
 function sendJson(ws: WebSocket, payload: unknown) {
   if (ws.readyState === WebSocket.OPEN) {
@@ -32,6 +57,8 @@ function broadcastLobby() {
   const rooms = roomManager.getOpenRooms();
   const payload = JSON.stringify({ type: 'lobby', rooms });
   for (const client of clients) {
+    // Skip players actively seated in a playing room to save bandwidth & CPU
+    if (client.roomId) continue;
     if (client.ws.readyState === WebSocket.OPEN) {
       client.ws.send(payload);
     }
@@ -42,17 +69,21 @@ function broadcastQueueStats() {
   const stats = roomManager.getQueueStats();
   const payload = JSON.stringify({ type: 'queue_stats', stats });
   for (const client of clients) {
+    if (client.roomId) continue;
     if (client.ws.readyState === WebSocket.OPEN) {
       client.ws.send(payload);
     }
   }
 }
 
+// O(1) targeted room state broadcast — only touches the 2 sockets seated in roomId
 function broadcastRoomState(roomId: string) {
+  const members = roomClients.get(roomId);
+  if (!members || members.size === 0) return;
   const now = Date.now();
   const tokens = roomManager.getTokensInRoom(roomId);
-  for (const client of clients) {
-    if (client.roomId !== roomId || !client.playerToken) continue;
+  for (const client of members) {
+    if (!client.playerToken) continue;
     if (client.playerToken === tokens.w || client.playerToken === tokens.b) {
       const state = roomManager.getRoomStateForToken(roomId, client.playerToken, now);
       if (state) {
@@ -66,6 +97,7 @@ function leaveCurrentRoomIfAny(meta: ClientSocketMeta) {
   if (meta.roomId && meta.playerToken) {
     const prevRoomId = meta.roomId;
     roomManager.leaveRoom(prevRoomId, meta.playerToken);
+    detachClientFromRoom(meta);
     meta.roomId = null;
     meta.playerToken = null;
     broadcastRoomState(prevRoomId);
@@ -74,13 +106,30 @@ function leaveCurrentRoomIfAny(meta: ClientSocketMeta) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '128kb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, activeRooms: roomManager.getRoomCount() });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, activeRooms: roomManager.getRoomCount(), nowMs: Date.now() });
+  });
+
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const distVersionPath = path.resolve(__dirname, 'dist', 'version.json');
+      if (fs.existsSync(distVersionPath)) {
+        res.type('application/json').send(fs.readFileSync(distVersionPath, 'utf8'));
+        return;
+      }
+    } catch {
+      // Fallback to empty default below
+    }
+    res.json({ version: '0.1.0', buildId: 'dev' });
   });
 
   app.get('/api/rooms', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ rooms: roomManager.getOpenRooms() });
   });
 
@@ -96,12 +145,21 @@ async function startServer() {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  // Disable per-message zlib deflate so tiny JSON move frames go out immediately with minimal CPU
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false,
+    maxPayload: 16 * 1024,
+  });
 
   server.on('upgrade', (req, socket, head) => {
     try {
       const pathname = new URL(req.url || '/', 'http://localhost').pathname;
       if (pathname === '/ws') {
+        // Disable Nagle's algorithm so every chess move flushes without TCP coalescing delay
+        if ('setNoDelay' in socket && typeof socket.setNoDelay === 'function') {
+          socket.setNoDelay(true);
+        }
         wss.handleUpgrade(req, socket, head, (ws) => {
           wss.emit('connection', ws, req);
         });
@@ -117,14 +175,21 @@ async function startServer() {
       ws,
       roomId: null,
       playerToken: null,
+      isAlive: true,
     };
     clients.add(meta);
+    clientsById.set(meta.clientId, meta);
 
-    // Send initial open lobby list and matchmaking queue stats
+    ws.on('pong', () => {
+      meta.isAlive = true;
+    });
+
+    // Send initial open lobby list and matchmaking queue stats immediately
     sendJson(ws, { type: 'lobby', rooms: roomManager.getOpenRooms() });
     sendJson(ws, { type: 'queue_stats', stats: roomManager.getQueueStats() });
 
     ws.on('message', (raw) => {
+      meta.isAlive = true;
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(raw.toString()) as Record<string, unknown>;
@@ -136,7 +201,11 @@ async function startServer() {
       const type = String(msg.type || '');
 
       if (type === 'ping') {
-        sendJson(ws, { type: 'pong' });
+        sendJson(ws, {
+          type: 'pong',
+          clientSentAtMs: typeof msg.clientSentAtMs === 'number' ? msg.clientSentAtMs : null,
+          serverNowMs: Date.now(),
+        });
         return;
       }
 
@@ -169,16 +238,10 @@ async function startServer() {
           return;
         }
 
-        meta.roomId = res.roomId;
         meta.playerToken = res.selfToken;
+        attachClientToRoom(meta, res.roomId);
 
-        let oppMeta: ClientSocketMeta | null = null;
-        for (const candidate of clients) {
-          if (candidate.clientId === res.opponentClientId) {
-            oppMeta = candidate;
-            break;
-          }
-        }
+        const oppMeta = clientsById.get(res.opponentClientId) || null;
 
         sendJson(ws, {
           type: 'matchmaking_status',
@@ -195,8 +258,8 @@ async function startServer() {
         });
 
         if (oppMeta && oppMeta.ws.readyState === WebSocket.OPEN) {
-          oppMeta.roomId = res.roomId;
           oppMeta.playerToken = res.opponentToken;
+          attachClientToRoom(oppMeta, res.roomId);
           sendJson(oppMeta.ws, {
             type: 'matchmaking_status',
             searching: false,
@@ -246,8 +309,8 @@ async function startServer() {
           isPublic: msg.isPublic !== false,
         });
 
-        meta.roomId = created.roomId;
         meta.playerToken = created.playerToken;
+        attachClientToRoom(meta, created.roomId);
 
         sendJson(ws, {
           type: 'joined_room',
@@ -281,8 +344,8 @@ async function startServer() {
           return;
         }
 
-        meta.roomId = res.roomId;
         meta.playerToken = res.playerToken;
+        attachClientToRoom(meta, res.roomId);
 
         sendJson(ws, {
           type: 'joined_room',
@@ -398,6 +461,8 @@ async function startServer() {
 
     ws.on('close', () => {
       clients.delete(meta);
+      clientsById.delete(meta.clientId);
+      detachClientFromRoom(meta);
       if (roomManager.cancelMatchmaking(meta.clientId)) {
         broadcastQueueStats();
       }
@@ -411,16 +476,35 @@ async function startServer() {
   });
 
   // Periodic timeout check for active timed games
-  setInterval(() => {
+  const timeoutSweep = setInterval(() => {
     const timedOut = roomManager.checkTimeouts(Date.now());
     for (const room of timedOut) {
       broadcastRoomState(room.roomId);
     }
-  }, 1000);
+  }, 500);
+
+  // Heartbeat sweep every 25s to drop silent dead TCP connections promptly
+  const heartbeatSweep = setInterval(() => {
+    for (const client of clients) {
+      if (!client.isAlive) {
+        client.ws.terminate();
+        continue;
+      }
+      client.isAlive = false;
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.ping();
+      }
+    }
+  }, 25000);
+
+  wss.on('close', () => {
+    clearInterval(timeoutSweep);
+    clearInterval(heartbeatSweep);
+  });
 
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, { maxAge: '7d', immutable: false }));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });

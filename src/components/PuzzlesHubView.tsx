@@ -24,12 +24,14 @@ import {
   getStandardPuzzles,
   getWeeklyPuzzles,
 } from '../data/puzzles';
-import type { BoardTheme, ChessPuzzle, PuzzleBucket } from '../types/chess';
+import type { ChessPuzzle, ExtendedBoardTheme, PieceStyle, PuzzleBucket } from '../types/chess';
+import { detectMoveFx, type BoardMoveAnnotation } from '../utils/moveEvaluation';
 import { playChessSound } from '../utils/sound';
 import { ChessBoardView } from './ChessBoardView';
 
 interface Props {
-  boardTheme: BoardTheme;
+  boardTheme: ExtendedBoardTheme;
+  pieceStyle?: PieceStyle;
   soundEnabled: boolean;
   puzzleRating: number;
   solvedPuzzleIds: string[];
@@ -40,6 +42,7 @@ interface Props {
 
 export const PuzzlesHubView: React.FC<Props> = ({
   boardTheme,
+  pieceStyle = 'classic',
   soundEnabled,
   puzzleRating,
   solvedPuzzleIds,
@@ -69,6 +72,7 @@ export const PuzzlesHubView: React.FC<Props> = ({
   const [moveIndex, setMoveIndex] = useState(0);
   const [fen, setFen] = useState<string>(() => getDailyPuzzle().fen);
   const [lastMove, setLastMove] = useState<{ from: string; to: string } | null>(null);
+  const [moveAnnotation, setMoveAnnotation] = useState<BoardMoveAnnotation | null>(null);
   const [status, setStatus] = useState<{ state: 'solving' | 'wrong' | 'solved'; message: string }>({
     state: 'solving',
     message: 'Найдите сильнейший ход в позиции.',
@@ -96,6 +100,7 @@ export const PuzzlesHubView: React.FC<Props> = ({
         setMoveIndex(0);
         setFen(nextFirst.fen);
         setLastMove(null);
+        setMoveAnnotation(null);
         setShowHint(false);
         setStatus({
           state: 'solving',
@@ -110,6 +115,7 @@ export const PuzzlesHubView: React.FC<Props> = ({
     setMoveIndex(0);
     setFen(puzzle.fen);
     setLastMove(null);
+    setMoveAnnotation(null);
     setShowHint(false);
     setStatus({
       state: 'solving',
@@ -151,7 +157,19 @@ export const PuzzlesHubView: React.FC<Props> = ({
     const isMateAlternative = chess.isCheckmate() && moveIndex === activePuzzle.solutionUci.length - 1;
 
     if (!isExactMatch && !isMateAlternative) {
-      playChessSound('puzzle_fail', soundEnabled);
+      const wrongKey = `wrong_${Date.now()}_${from}${to}`;
+      setMoveAnnotation({
+        from,
+        to,
+        san: attemptedMove.san,
+        classification: 'blunder',
+        fx: null,
+        moveKey: wrongKey,
+      });
+      window.setTimeout(() => {
+        setMoveAnnotation((curr) => (curr?.moveKey === wrongKey ? null : curr));
+      }, 950);
+      playChessSound('blunder', soundEnabled);
       setStatus({
         state: 'wrong',
         message: 'Этот ход не ведёт к решающему перевесу. Попробуйте другой вариант.',
@@ -164,8 +182,21 @@ export const PuzzlesHubView: React.FC<Props> = ({
     setShowHint(false);
 
     const nextIdx = moveIndex + 1;
-    if (nextIdx >= activePuzzle.solutionUci.length) {
-      playChessSound('puzzle_ok', soundEnabled);
+    const isFinalSolve = nextIdx >= activePuzzle.solutionUci.length;
+    const isMateOrBig =
+      chess.isCheckmate() || /жертв|тактик|гамбит/i.test(activePuzzle.theme || '');
+    const solvedClass = isFinalSolve && isMateOrBig ? 'brilliant' : isFinalSolve ? 'great' : 'best';
+    setMoveAnnotation({
+      from: attemptedMove.from,
+      to: attemptedMove.to,
+      san: attemptedMove.san,
+      classification: solvedClass,
+      fx: detectMoveFx(attemptedMove),
+      moveKey: `ok_${activePuzzle.id}_${moveIndex}_${attemptedMove.from}${attemptedMove.to}`,
+    });
+
+    if (isFinalSolve) {
+      playChessSound(solvedClass === 'brilliant' ? 'brilliant' : 'puzzle_ok', soundEnabled);
       setMoveIndex(nextIdx);
       setStatus({
         state: 'solved',
@@ -176,7 +207,16 @@ export const PuzzlesHubView: React.FC<Props> = ({
     }
 
     // Play opponent reply automatically
-    playChessSound(attemptedMove.captured ? 'capture' : 'move', soundEnabled);
+    playChessSound(
+      attemptedMove.promotion
+        ? 'promote'
+        : attemptedMove.flags.includes('k') || attemptedMove.flags.includes('q')
+          ? 'castle'
+          : attemptedMove.captured
+            ? 'capture'
+            : 'great',
+      soundEnabled
+    );
     setStatus({ state: 'solving', message: 'Точный ход! Продолжайте атаку...' });
 
     const replyUci = activePuzzle.solutionUci[nextIdx];
@@ -190,10 +230,11 @@ export const PuzzlesHubView: React.FC<Props> = ({
       if (replyMove) {
         setFen(replyChess.fen());
         setLastMove({ from: replyMove.from, to: replyMove.to });
+        setMoveAnnotation(null);
         setMoveIndex(nextIdx + 1);
         playChessSound(replyMove.captured ? 'capture' : 'move', soundEnabled);
       }
-    }, 420);
+    }, 560);
 
     return true;
   };
@@ -342,9 +383,11 @@ export const PuzzlesHubView: React.FC<Props> = ({
             fen={fen}
             orientation={sideToMove}
             theme={boardTheme}
+            pieceStyle={pieceStyle}
             interactive={status.state !== 'solved'}
             allowedColor={sideToMove}
             lastMove={lastMove}
+            moveAnnotation={moveAnnotation}
             outcome={status.state === 'solved' ? 'win' : null}
             highlightSquares={hintHighlight}
             onMove={handleMove}

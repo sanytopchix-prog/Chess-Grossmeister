@@ -239,3 +239,84 @@ test('matchmaking supports cancellation before pairing and pairs next player cle
   assert.equal(manager.getQueueStats().rapid_10, 0);
 });
 
+test('adds Fischer increment after each legal move and exposes incrementSeconds', () => {
+  const manager = new OnlineRoomManager();
+  const p1 = manager.createRoom({
+    name: 'Белые',
+    elo: 1400,
+    colorChoice: 'w',
+    timeControl: 'blitz_3_2',
+    nowMs: 1000,
+  });
+  const p2 = manager.joinRoom({
+    roomId: p1.roomId,
+    name: 'Чёрные',
+    elo: 1400,
+    nowMs: 2000,
+  });
+  assert.equal(p2.ok, true);
+  if (!p2.ok) return;
+
+  assert.equal(p2.state.incrementSeconds, 2);
+  assert.equal(p2.state.whiteTimeMs, 180_000);
+  assert.equal(p2.state.blackTimeMs, 180_000);
+
+  // White move 1 before clock starts -> remains 180s
+  const wMove1 = manager.makeMove({
+    roomId: p1.roomId,
+    playerToken: p1.playerToken,
+    from: 'e2',
+    to: 'e4',
+    nowMs: 7000,
+  });
+  assert.equal(wMove1.ok, true);
+  assert.equal(manager.getRoomStateForToken(p1.roomId, p1.playerToken, 7000)?.whiteTimeMs, 180_000);
+
+  // Black thinks 1s then moves e7-e5 -> 180s - 1s + 2s = 181s
+  const bMove1 = manager.makeMove({
+    roomId: p1.roomId,
+    playerToken: p2.playerToken,
+    from: 'e7',
+    to: 'e5',
+    nowMs: 8000,
+  });
+  assert.equal(bMove1.ok, true);
+  assert.equal(manager.getRoomStateForToken(p1.roomId, p1.playerToken, 8000)?.blackTimeMs, 181_000);
+
+  // White thinks 5s then moves g1-f3 -> 180s - 5s + 2s = 177s
+  const wMove2 = manager.makeMove({
+    roomId: p1.roomId,
+    playerToken: p1.playerToken,
+    from: 'g1',
+    to: 'f3',
+    nowMs: 13000,
+  });
+  assert.equal(wMove2.ok, true);
+  assert.equal(manager.getRoomStateForToken(p1.roomId, p1.playerToken, 13000)?.whiteTimeMs, 177_000);
+});
+
+test('matchmaking tracks extended time controls in queueStats.byControl', () => {
+  const manager = new OnlineRoomManager();
+  const wait = manager.enqueueMatchmaking({
+    clientId: 'b1',
+    name: 'ПуляИгрок',
+    elo: 1550,
+    timeControl: 'bullet_1',
+    nowMs: 100,
+  });
+  assert.equal(wait.matched, false);
+  const stats = manager.getQueueStats();
+  assert.equal(stats.total, 1);
+  assert.equal(stats.byControl?.bullet_1, 1);
+
+  const pair = manager.enqueueMatchmaking({
+    clientId: 'b2',
+    name: 'Соперник',
+    elo: 1560,
+    timeControl: 'bullet_1',
+    nowMs: 200,
+  });
+  assert.equal(pair.matched, true);
+  assert.equal(manager.getQueueStats().byControl?.bullet_1 || 0, 0);
+  assert.equal(manager.getQueueStats().total, 0);
+});

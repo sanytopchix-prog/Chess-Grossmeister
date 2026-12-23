@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { BoardTheme, MatchRecord, SavedGameRecord } from '../types/chess';
+import type { ExtendedBoardTheme, MatchRecord, PieceStyle, SavedGameRecord } from '../types/chess';
 import { parsePgnReplay } from '../utils/clubData';
 import { ChessBoardView } from './ChessBoardView';
 
@@ -22,7 +22,8 @@ export type ReplaySource =
 
 interface Props {
   source: ReplaySource | null;
-  boardTheme: BoardTheme;
+  boardTheme: ExtendedBoardTheme;
+  pieceStyle?: PieceStyle;
   isAuthenticated: boolean;
   alreadySavedMatchIds: Set<string>;
   onClose: () => void;
@@ -34,6 +35,7 @@ interface Props {
 export const MatchReplayModal: React.FC<Props> = ({
   source,
   boardTheme,
+  pieceStyle = 'classic',
   isAuthenticated,
   alreadySavedMatchIds,
   onClose,
@@ -198,6 +200,7 @@ export const MatchReplayModal: React.FC<Props> = ({
                 fen={currentFen}
                 orientation={orientation}
                 theme={boardTheme}
+                pieceStyle={pieceStyle}
                 interactive={false}
                 lastMove={currentLastMove}
                 onMove={() => false}

@@ -1,22 +1,66 @@
 import React from 'react';
 import type { Color, PieceSymbol } from 'chess.js';
+import type { PieceStyle } from '../types/chess';
 
 interface Props {
   type: PieceSymbol;
   color: Color;
+  style?: PieceStyle;
   className?: string;
 }
 
-export const ChessPieceSvg: React.FC<Props> = ({ type, color, className = 'w-full h-full' }) => {
+function getPiecePalette(color: Color, style: PieceStyle) {
   const isWhite = color === 'w';
-  const fill = isWhite ? '#FAF6EE' : '#1B222C';
-  const stroke = isWhite ? '#232B36' : '#090D12';
-  const detail = isWhite ? '#232B36' : '#CBD5E1';
+  switch (style) {
+    case 'neo':
+      return {
+        fill: isWhite ? '#FFFFFF' : '#1E293B',
+        stroke: isWhite ? '#334155' : '#020617',
+        detail: isWhite ? '#475569' : '#94A3B8',
+        strokeWidth: 1.9,
+        dropShadow: 'drop-shadow-[0_2px_3px_rgba(0,0,0,0.42)]',
+      };
+    case 'outline':
+      return {
+        fill: isWhite ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.55)',
+        stroke: isWhite ? '#F8FAFC' : '#0F172A',
+        detail: isWhite ? '#F8FAFC' : '#CBD5E1',
+        strokeWidth: 2.2,
+        dropShadow: 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]',
+      };
+    case 'royal':
+      return {
+        fill: isWhite ? '#F7E7BE' : '#1B1626',
+        stroke: isWhite ? '#6E4C1B' : '#D4A853',
+        detail: isWhite ? '#8A5D1E' : '#F3D283',
+        strokeWidth: 1.65,
+        dropShadow: 'drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]',
+      };
+    case 'classic':
+    default:
+      return {
+        fill: isWhite ? '#FAF6EE' : '#1B222C',
+        stroke: isWhite ? '#232B36' : '#090D12',
+        detail: isWhite ? '#232B36' : '#CBD5E1',
+        strokeWidth: 1.55,
+        dropShadow: 'drop-shadow-[0_2px_2px_rgba(0,0,0,0.35)]',
+      };
+  }
+}
+
+export const ChessPieceSvg: React.FC<Props> = ({
+  type,
+  color,
+  style = 'classic',
+  className = 'w-full h-full',
+}) => {
+  const isWhite = color === 'w';
+  const { fill, stroke, detail, strokeWidth, dropShadow } = getPiecePalette(color, style);
 
   return (
     <svg
       viewBox="0 0 45 45"
-      className={`${className} select-none pointer-events-none drop-shadow-[0_2px_2px_rgba(0,0,0,0.35)]`}
+      className={`${className} select-none pointer-events-none ${dropShadow}`}
       aria-hidden="true"
     >
       {type === 'p' && (
@@ -24,35 +68,35 @@ export const ChessPieceSvg: React.FC<Props> = ({ type, color, className = 'w-ful
           d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z"
           fill={fill}
           stroke={stroke}
-          strokeWidth="1.6"
+          strokeWidth={strokeWidth}
           strokeLinecap="round"
         />
       )}
 
       {type === 'r' && (
-        <g fill={fill} stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
           <path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5" />
           <path d="M34 14l-3 3H14l-3-3" />
           <path d="M31 17v12.5H14V17" />
           <path d="M31 29.5l1.5 2.5h-20l1.5-2.5" />
-          <path d="M11 14h23" fill="none" stroke={detail} strokeWidth="1.1" />
+          <path d="M11 14h23" fill="none" stroke={detail} strokeWidth="1.2" />
         </g>
       )}
 
       {type === 'n' && (
-        <g fill={fill} stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
           <path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" />
           <path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" />
-          <circle cx="15" cy="15.5" r="0.9" fill={detail} stroke="none" />
+          <circle cx="15" cy="15.5" r="0.95" fill={detail} stroke="none" />
           <path d="M9.5 25.5a0.5 0.5 0 1 1-1 0 0.5 0.5 0 1 1 1 0z" fill={detail} stroke="none" />
-          {!isWhite && (
-            <path d="M24.55 10.4l-.45 1.45.5.15c3.15 1 5.65 2.49 7.9 6.75S35.75 29.06 35.25 39l-.05.5h2.25l.05-.5c.5-10.06-.88-16.85-3.25-21.34-2.37-4.49-5.79-6.64-9.19-7.16l-.51-.1z" fill={detail} stroke="none" opacity="0.45" />
+          {!isWhite && style !== 'outline' && (
+            <path d="M24.55 10.4l-.45 1.45.5.15c3.15 1 5.65 2.49 7.9 6.75S35.75 29.06 35.25 39l-.05.5h2.25l.05-.5c.5-10.06-.88-16.85-3.25-21.34-2.37-4.49-5.79-6.64-9.19-7.16l-.51-.1z" fill={detail} stroke="none" opacity="0.5" />
           )}
         </g>
       )}
 
       {type === 'b' && (
-        <g fill="none" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <g fill="none" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
           <g fill={fill}>
             <path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z" />
             <path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z" />
@@ -63,7 +107,7 @@ export const ChessPieceSvg: React.FC<Props> = ({ type, color, className = 'w-ful
       )}
 
       {type === 'q' && (
-        <g fill={fill} stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
           <circle cx="6" cy="12" r="2.2" />
           <circle cx="14" cy="9" r="2.2" />
           <circle cx="22.5" cy="8" r="2.2" />
@@ -76,8 +120,8 @@ export const ChessPieceSvg: React.FC<Props> = ({ type, color, className = 'w-ful
       )}
 
       {type === 'k' && (
-        <g fill={fill} stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M22.5 11.63V6M20 8h5" stroke={stroke} strokeWidth="1.7" />
+        <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M22.5 11.63V6M20 8h5" stroke={style === 'royal' ? detail : stroke} strokeWidth="1.8" />
           <path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" />
           <path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" />
           <path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" fill="none" stroke={detail} strokeWidth="1.2" />

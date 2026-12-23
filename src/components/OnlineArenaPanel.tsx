@@ -6,6 +6,7 @@ import type {
   OnlineRoomSummary,
   TimeControlId,
 } from '../types/chess';
+import { formatTimeControlShort, ONLINE_TIME_CONTROLS } from '../utils/timeControls';
 
 interface LobbyProps {
   connectionState: 'idle' | 'connecting' | 'connected' | 'reconnecting';
@@ -14,6 +15,7 @@ interface LobbyProps {
   isSearchingMatch: boolean;
   searchTimeControl: TimeControlId | null;
   gameState: OnlineGameState | null;
+  pingMs?: number | null;
   error: string | null;
   colorChoice: 'w' | 'b' | 'random';
   timeControl: TimeControlId;
@@ -29,9 +31,7 @@ interface LobbyProps {
 }
 
 function formatTcLabel(tc: TimeControlId): string {
-  if (tc === 'blitz_5') return '5 мин';
-  if (tc === 'rapid_10') return '10 мин';
-  return 'Без часов';
+  return formatTimeControlShort(tc);
 }
 
 export const OnlineLobbyControls: React.FC<LobbyProps> = ({
@@ -41,6 +41,7 @@ export const OnlineLobbyControls: React.FC<LobbyProps> = ({
   isSearchingMatch,
   searchTimeControl,
   gameState,
+  pingMs = null,
   error,
   colorChoice,
   timeControl,
@@ -138,20 +139,32 @@ export const OnlineLobbyControls: React.FC<LobbyProps> = ({
               </span>
             )}
           </div>
-          <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
+          <span className="flex items-center gap-1.5 text-[11px] text-slate-400 font-mono-tabular">
             <span
               className={`w-2 h-2 rounded-full ${
                 connectionState === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
               }`}
             />
-            {connectionState === 'connected' ? 'Подключено' : 'Подключение...'}
+            {connectionState === 'connected'
+              ? pingMs !== null
+                ? `В сети · ${pingMs} мс`
+                : 'Подключено'
+              : 'Подключение...'}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 bg-[#161F29] rounded-lg p-1 border border-slate-800 text-xs">
-            {(['blitz_5', 'rapid_10', 'unlimited'] as TimeControlId[]).map((tc) => {
-              const count = queueStats[tc];
+          <div className="flex flex-wrap items-center gap-1 bg-[#161F29] rounded-lg p-1 border border-slate-800 text-xs">
+            {ONLINE_TIME_CONTROLS.map((tc) => {
+              const count =
+                queueStats.byControl?.[tc] ??
+                (tc === 'blitz_5'
+                  ? queueStats.blitz_5
+                  : tc === 'rapid_10'
+                    ? queueStats.rapid_10
+                    : tc === 'unlimited'
+                      ? queueStats.unlimited
+                      : 0);
               const active = (isSearchingMatch ? searchTimeControl || timeControl : timeControl) === tc;
               return (
                 <button
@@ -159,7 +172,7 @@ export const OnlineLobbyControls: React.FC<LobbyProps> = ({
                   type="button"
                   disabled={isSearchingMatch}
                   onClick={() => onChangeTimeControl(tc)}
-                  className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-default ${
+                  className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium font-mono-tabular transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-default ${
                     active ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white disabled:opacity-50'
                   }`}
                 >
@@ -226,13 +239,13 @@ export const OnlineLobbyControls: React.FC<LobbyProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center gap-1 bg-[#161F29] rounded-lg p-1 border border-slate-800">
-              {(['blitz_5', 'rapid_10', 'unlimited'] as TimeControlId[]).map((tc) => (
+            <div className="flex flex-wrap items-center gap-1 bg-[#161F29] rounded-lg p-1 border border-slate-800">
+              {ONLINE_TIME_CONTROLS.map((tc) => (
                 <button
                   key={tc}
                   type="button"
                   onClick={() => onChangeTimeControl(tc)}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[32px] px-2 py-1 rounded-md font-medium font-mono-tabular transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     timeControl === tc ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >

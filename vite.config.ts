@@ -4,15 +4,22 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {APP_RELEASE_NOTES, APP_VERSION} from './src/utils/appVersion.ts';
 import {buildOfflineHtml, type OfflineAssetImage} from './src/utils/offlineBundle.ts';
+
+const BUILD_ID = `${APP_VERSION}-${Date.now().toString(36)}`;
 
 export default defineConfig(() => {
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(APP_VERSION),
+      __BUILD_ID__: JSON.stringify(BUILD_ID),
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
@@ -49,7 +56,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff2}'],
-          globIgnores: ['**/grossmeister-offline.html'],
+          globIgnores: ['**/grossmeister-offline.html', '**/version.json'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -147,6 +154,23 @@ export default defineConfig(() => {
               });
               fs.writeFileSync(path.join(distDir, 'grossmeister-offline.html'), offlineHtml, 'utf8');
             }
+          }
+
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'version.json'),
+              JSON.stringify(
+                {
+                  version: APP_VERSION,
+                  buildId: BUILD_ID,
+                  title: APP_RELEASE_NOTES.title,
+                  highlights: APP_RELEASE_NOTES.highlights,
+                },
+                null,
+                2
+              ),
+              'utf8'
+            );
           }
         },
       },

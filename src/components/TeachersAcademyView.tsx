@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { Chess, PieceSymbol, Square } from 'chess.js';
 import { BookOpen, CheckCircle2, RotateCcw, Swords } from 'lucide-react';
 import { LESSONS, TEACHERS } from '../data/opponents';
-import type { BoardTheme, ChessLesson, TeacherProfile } from '../types/chess';
+import type { ChessLesson, ExtendedBoardTheme, PieceStyle, TeacherProfile } from '../types/chess';
+import { detectMoveFx, type BoardMoveAnnotation } from '../utils/moveEvaluation';
 import { playChessSound } from '../utils/sound';
 import { ChessBoardView } from './ChessBoardView';
 
 interface Props {
-  boardTheme: BoardTheme;
+  boardTheme: ExtendedBoardTheme;
+  pieceStyle?: PieceStyle;
   soundEnabled: boolean;
   completedLessonIds: string[];
   onCompleteLesson: (lessonId: string, xpReward: number) => void;
@@ -16,6 +18,7 @@ interface Props {
 
 export const TeachersAcademyView: React.FC<Props> = ({
   boardTheme,
+  pieceStyle = 'classic',
   soundEnabled,
   completedLessonIds,
   onCompleteLesson,
@@ -26,6 +29,7 @@ export const TeachersAcademyView: React.FC<Props> = ({
   const [stepIdx, setStepIdx] = useState(0);
   const [fen, setFen] = useState(() => LESSONS[0].initialFen);
   const [lastMove, setLastMove] = useState<{ from: string; to: string } | null>(null);
+  const [moveAnnotation, setMoveAnnotation] = useState<BoardMoveAnnotation | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'info' | 'ok' | 'err'; text: string }>({
     type: 'info',
     text: LESSONS[0].steps[0].prompt,
@@ -48,6 +52,7 @@ export const TeachersAcademyView: React.FC<Props> = ({
     setStepIdx(0);
     setFen(lesson.initialFen);
     setLastMove(null);
+    setMoveAnnotation(null);
     setLessonFinished(false);
     setShowHint(false);
     setFeedback({
@@ -71,6 +76,18 @@ export const TeachersAcademyView: React.FC<Props> = ({
     const expected = step.expectedMoveUci;
 
     if (uci !== expected && `${from}${to}` !== expected) {
+      const wrongKey = `lesson_err_${Date.now()}_${from}${to}`;
+      setMoveAnnotation({
+        from,
+        to,
+        san: `${from}-${to}`,
+        classification: 'mistake',
+        fx: null,
+        moveKey: wrongKey,
+      });
+      window.setTimeout(() => {
+        setMoveAnnotation((curr) => (curr?.moveKey === wrongKey ? null : curr));
+      }, 900);
       playChessSound('puzzle_fail', soundEnabled);
       setFeedback({
         type: 'err',
@@ -86,7 +103,27 @@ export const TeachersAcademyView: React.FC<Props> = ({
     setFen(chess.fen());
     setLastMove({ from: move.from, to: move.to });
     setShowHint(false);
-    playChessSound(move.captured ? 'capture' : 'move', soundEnabled);
+    const isFinalStep = stepIdx + 1 >= activeLesson.steps.length;
+    setMoveAnnotation({
+      from: move.from,
+      to: move.to,
+      san: move.san,
+      classification: isFinalStep ? 'great' : 'best',
+      fx: detectMoveFx(move),
+      moveKey: `lesson_ok_${activeLesson.id}_${stepIdx}_${move.from}${move.to}`,
+    });
+    playChessSound(
+      move.promotion
+        ? 'promote'
+        : move.flags.includes('k') || move.flags.includes('q')
+          ? 'castle'
+          : move.captured
+            ? 'capture'
+            : isFinalStep
+              ? 'great'
+              : 'move',
+      soundEnabled
+    );
 
     const advanceAfterReply = (nextFen: string) => {
       const nextStepIdx = stepIdx + 1;
@@ -117,6 +154,7 @@ export const TeachersAcademyView: React.FC<Props> = ({
         });
         if (replyMove) {
           setLastMove({ from: replyMove.from, to: replyMove.to });
+          setMoveAnnotation(null);
           playChessSound('move', soundEnabled);
           advanceAfterReply(replyChess.fen());
         }
@@ -230,8 +268,10 @@ export const TeachersAcademyView: React.FC<Props> = ({
             fen={fen}
             orientation={boardOrientation}
             theme={boardTheme}
+            pieceStyle={pieceStyle}
             interactive={!lessonFinished}
             lastMove={lastMove}
+            moveAnnotation={moveAnnotation}
             highlightSquares={activeHintSquare}
             onMove={handleLessonMove}
           />

@@ -60,6 +60,8 @@ export function useOnlineChess(params: {
   const [matchFoundCount, setMatchFoundCount] = useState(0);
   const [gameState, setGameState] = useState<OnlineGameState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pingMs, setPingMs] = useState<number | null>(null);
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -97,6 +99,7 @@ export function useOnlineChess(params: {
       setConnectionState('idle');
       setIsSearchingMatch(false);
       setSearchTimeControl(null);
+      setPingMs(null);
       return;
     }
 
@@ -156,17 +159,33 @@ export function useOnlineChess(params: {
           ws.send(JSON.stringify({ type: 'list_rooms' }));
         }
 
+        // Measure initial RTT immediately on connect for accurate clock sync
+        ws.send(JSON.stringify({ type: 'ping', clientSentAtMs: Date.now() }));
+
         if (pingTimerRef.current) window.clearInterval(pingTimerRef.current);
         pingTimerRef.current = window.setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'ping' }));
+            ws.send(JSON.stringify({ type: 'ping', clientSentAtMs: Date.now() }));
           }
-        }, 25000);
+        }, 8000);
       };
 
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+          if (msg.type === 'pong') {
+            const now = Date.now();
+            const sentAt = typeof msg.clientSentAtMs === 'number' ? msg.clientSentAtMs : null;
+            const serverNow = typeof msg.serverNowMs === 'number' ? msg.serverNowMs : null;
+            if (sentAt !== null && now >= sentAt) {
+              const rtt = now - sentAt;
+              setPingMs(rtt);
+              if (serverNow !== null) {
+                setServerClockOffsetMs(serverNow - (sentAt + rtt / 2));
+              }
+            }
+            return;
+          }
           if (msg.type === 'lobby') {
             setOpenRooms((msg.rooms as OnlineRoomSummary[]) || []);
           } else if (msg.type === 'queue_stats') {
@@ -224,11 +243,13 @@ export function useOnlineChess(params: {
         }
         setIsSearchingMatch(false);
         setSearchTimeControl(null);
+        setPingMs(null);
         if (disposed) return;
         attempt += 1;
         setConnectionState('reconnecting');
-        const delay = Math.min(5000, 1000 * attempt);
-        reconnectTimerRef.current = window.setTimeout(connect, delay);
+        const base = Math.min(4000, 400 * Math.pow(1.6, attempt - 1));
+        const jitter = Math.floor(Math.random() * 250);
+        reconnectTimerRef.current = window.setTimeout(connect, base + jitter);
       };
     };
 
@@ -374,6 +395,8 @@ export function useOnlineChess(params: {
     searchTimeControl,
     matchFoundCount,
     gameState,
+    pingMs,
+    serverClockOffsetMs,
     error,
     clearError: () => setError(null),
     findMatch,

@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, Color, PieceSymbol, Square } from 'chess.js';
-import type { BoardTheme } from '../types/chess';
+import type { ExtendedBoardTheme, PieceStyle } from '../types/chess';
+import { getBoardThemeDef } from '../utils/customization';
 import { getKingBadges, type OutcomeKind } from '../utils/outcomeEffects';
+import {
+  MOVE_CLASSIFICATION_META,
+  type BoardMoveAnnotation,
+} from '../utils/moveEvaluation';
 import {
   BoardPiece,
   parseFenPieces,
@@ -13,40 +18,30 @@ import { ChessPieceSvg } from './ChessPieceSvg';
 interface Props {
   fen: string;
   orientation?: Color;
-  theme?: BoardTheme;
+  theme?: ExtendedBoardTheme;
+  pieceStyle?: PieceStyle;
   interactive?: boolean;
   allowedColor?: Color | 'both';
   lastMove?: { from: string; to: string } | null;
   highlightSquares?: { from?: string; to?: string } | null;
+  moveAnnotation?: BoardMoveAnnotation | null;
   outcome?: OutcomeKind | null;
   winnerColor?: Color | null;
   isCheckmate?: boolean;
   onMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean | void;
 }
 
+const BRILLIANT_SPARKS = [
+  { tx: '-34px', ty: '-32px', rot: '160deg', delay: '0ms', color: '#26C2A3' },
+  { tx: '36px', ty: '-30px', rot: '200deg', delay: '30ms', color: '#6FFFE9' },
+  { tx: '-40px', ty: '8px', rot: '130deg', delay: '55ms', color: '#D4A853' },
+  { tx: '40px', ty: '10px', rot: '215deg', delay: '45ms', color: '#26C2A3' },
+  { tx: '-18px', ty: '34px', rot: '175deg', delay: '70ms', color: '#6FFFE9' },
+  { tx: '22px', ty: '32px', rot: '195deg', delay: '20ms', color: '#D4A853' },
+] as const;
+
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
-
-const THEME_PALETTES: Record<BoardTheme, { light: string; dark: string; coordLight: string; coordDark: string }> = {
-  walnut: {
-    light: '#EAD9C1',
-    dark: '#9B6B46',
-    coordLight: '#7A5132',
-    coordDark: '#F3E6D3',
-  },
-  emerald: {
-    light: '#ECECD4',
-    dark: '#527D57',
-    coordLight: '#3C6141',
-    coordDark: '#F3F3E4',
-  },
-  slate: {
-    light: '#DCE2EA',
-    dark: '#56697F',
-    coordLight: '#3E4E61',
-    coordDark: '#EDF1F6',
-  },
-};
 
 interface DragState {
   pointerId: number;
@@ -64,10 +59,12 @@ export const ChessBoardView: React.FC<Props> = ({
   fen,
   orientation = 'w',
   theme = 'walnut',
+  pieceStyle = 'classic',
   interactive = true,
   allowedColor = 'both',
   lastMove = null,
   highlightSquares = null,
+  moveAnnotation = null,
   outcome = null,
   winnerColor = null,
   isCheckmate = false,
@@ -76,6 +73,20 @@ export const ChessBoardView: React.FC<Props> = ({
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square; color: Color } | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const [shakeKey, setShakeKey] = useState<string | null>(null);
+  const lastShakenMoveRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      moveAnnotation?.classification === 'blunder' &&
+      moveAnnotation.moveKey !== lastShakenMoveRef.current
+    ) {
+      lastShakenMoveRef.current = moveAnnotation.moveKey;
+      setShakeKey(moveAnnotation.moveKey);
+      const timer = window.setTimeout(() => setShakeKey(null), 380);
+      return () => window.clearTimeout(timer);
+    }
+  }, [moveAnnotation]);
 
   const boardRef = useRef<HTMLDivElement | null>(null);
   const pieceCounterRef = useRef<number>(1);
@@ -101,7 +112,7 @@ export const ChessBoardView: React.FC<Props> = ({
     }
   }, [fen]);
 
-  const palette = THEME_PALETTES[theme];
+  const palette = getBoardThemeDef(theme);
   const turn = chess.turn();
 
   const legalTargets = useMemo(() => {
@@ -295,6 +306,13 @@ export const ChessBoardView: React.FC<Props> = ({
     setDragState(null);
   };
 
+  const annotationMeta = moveAnnotation
+    ? MOVE_CLASSIFICATION_META[moveAnnotation.classification]
+    : null;
+  const badgeCollidesWithKing = Boolean(
+    moveAnnotation && kingBadges.some((b) => b.square === moveAnnotation.to)
+  );
+
   return (
     <div className="relative w-full max-w-[540px] mx-auto select-none">
       <div
@@ -304,6 +322,8 @@ export const ChessBoardView: React.FC<Props> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         className={`relative aspect-square w-full rounded-xl overflow-hidden shadow-[0_18px_45px_rgba(0,0,0,0.45)] border-2 touch-none transition-[border-color,box-shadow] duration-500 ${
+          shakeKey ? 'animate-subtle-shake ' : ''
+        }${
           outcome === 'win'
             ? 'board-outcome-win border-[#81B64C]/75'
             : outcome === 'loss'
@@ -344,10 +364,15 @@ export const ChessBoardView: React.FC<Props> = ({
                   style={{ backgroundColor: bg }}
                   className="relative flex items-center justify-center w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#D4A853] transition-colors duration-150 cursor-pointer"
                 >
-                  {/* Last move overlay */}
-                  {(isLastFrom || isLastTo) && (
+                  {/* Last move / move quality tint overlay */}
+                  {moveAnnotation && annotationMeta && moveAnnotation.to === sq ? (
+                    <span
+                      style={{ backgroundColor: annotationMeta.tintRgba }}
+                      className="absolute inset-0 pointer-events-none transition-colors duration-200"
+                    />
+                  ) : (isLastFrom || isLastTo) ? (
                     <span className="absolute inset-0 bg-[#D4A853]/35 pointer-events-none transition-opacity duration-200" />
-                  )}
+                  ) : null}
 
                   {/* Selected square overlay */}
                   {isSelected && (
@@ -439,16 +464,110 @@ export const ChessBoardView: React.FC<Props> = ({
                   className={`w-[86%] h-[86%] flex items-center justify-center transition-transform duration-500 ${
                     isLastMoved && !isBeingDragged ? 'animate-piece-settle' : ''
                   } ${
+                    moveAnnotation?.classification === 'brilliant' && moveAnnotation.to === piece.square
+                      ? 'animate-piece-brilliant'
+                      : ''
+                  } ${
                     losingKingSquare === piece.square && piece.type === 'k'
                       ? 'animate-board-king-tilt'
                       : ''
                   }`}
                 >
-                  <ChessPieceSvg type={piece.type} color={piece.color} />
+                  <ChessPieceSvg type={piece.type} color={piece.color} style={pieceStyle} />
                 </div>
               </div>
             );
           })}
+
+          {/* Move Quality FX Layer (Shockwave rings, Brilliant sparkles, Capture/Castle/Promotion bursts) */}
+          {moveAnnotation && annotationMeta && (() => {
+            const { col, row } = squareToGridPosition(moveAnnotation.to as Square, orientation);
+            const cls = moveAnnotation.classification;
+            const fx = moveAnnotation.fx;
+            return (
+              <div
+                key={`fx-${moveAnnotation.moveKey}`}
+                style={{
+                  width: '12.5%',
+                  height: '12.5%',
+                  transform: `translate3d(${col * 100}%, ${row * 100}%, 0)`,
+                }}
+                className="absolute top-0 left-0 z-20 pointer-events-none flex items-center justify-center"
+              >
+                {cls === 'brilliant' && (
+                  <>
+                    <span className="absolute inset-0 rounded-full border-[#26C2A3] animate-brilliant-ring" />
+                    {BRILLIANT_SPARKS.map((sp, i) => (
+                      <span
+                        key={i}
+                        style={
+                          {
+                            '--tx': sp.tx,
+                            '--ty': sp.ty,
+                            '--rot': sp.rot,
+                            animationDelay: sp.delay,
+                            backgroundColor: sp.color,
+                          } as React.CSSProperties
+                        }
+                        className="absolute left-1/2 top-1/2 w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-[2px] shadow-[0_0_8px_rgba(38,194,163,0.9)] animate-brilliant-spark"
+                      />
+                    ))}
+                  </>
+                )}
+                {cls === 'great' && (
+                  <span className="absolute inset-0 rounded-full border-[3px] border-[#5B8BBF] animate-great-ring" />
+                )}
+                {cls === 'blunder' && (
+                  <span className="absolute inset-0 rounded-full border-[4px] border-[#CA3431] animate-blunder-ring" />
+                )}
+                {cls !== 'brilliant' && cls !== 'great' && cls !== 'blunder' && fx === 'capture' && (
+                  <span className="absolute inset-1 rounded-full border-[3px] border-white/75 animate-capture-burst" />
+                )}
+                {fx === 'castle' && (
+                  <span className="absolute inset-0 rounded-full bg-[#D4A853]/35 border-2 border-[#D4A853]/80 animate-castle-glow" />
+                )}
+                {fx === 'promote' && (
+                  <span className="absolute inset-0 rounded-full border-[4px] border-[#F7C631] bg-[#F7C631]/20 animate-promotion-burst" />
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Chess.com-style On-Board Move Quality Badge */}
+          {moveAnnotation && annotationMeta && !badgeCollidesWithKing && (() => {
+            const { col, row } = squareToGridPosition(moveAnnotation.to as Square, orientation);
+            const cls = moveAnnotation.classification;
+            const isNegative = cls === 'inaccuracy' || cls === 'mistake' || cls === 'blunder';
+            return (
+              <div
+                key={`mv-badge-${moveAnnotation.moveKey}`}
+                style={{
+                  width: '12.5%',
+                  height: '12.5%',
+                  transform: `translate3d(${col * 100}%, ${row * 100}%, 0)`,
+                }}
+                className="absolute top-0 left-0 z-25 pointer-events-none"
+              >
+                <span
+                  aria-label={annotationMeta.label}
+                  title={`${annotationMeta.label} (${moveAnnotation.san})`}
+                  style={{ backgroundColor: annotationMeta.colorHex }}
+                  className={`absolute ${row === 0 ? 'top-0.5' : '-top-1'} ${col === 7 ? 'right-0.5' : '-right-1'} w-[42%] h-[42%] min-w-[20px] min-h-[20px] max-w-[28px] max-h-[28px] rounded-full border-2 border-[#1C2024] shadow-[0_3px_10px_rgba(0,0,0,0.48)] flex items-center justify-center font-mono-tabular font-extrabold text-[10px] sm:text-[11px] leading-none tracking-tighter ${
+                    cls === 'inaccuracy' ? 'text-[#1C2024]' : 'text-white'
+                  } ${isNegative ? 'animate-move-badge-wobble' : 'animate-move-badge-pop'}`}
+                >
+                  {cls === 'book' ? (
+                    <svg viewBox="0 0 24 24" className="w-[58%] h-[58%]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                    </svg>
+                  ) : (
+                    annotationMeta.symbol
+                  )}
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Chess.com-style On-Board King Outcome Badges (Crown / # / Flag / ½) */}
           {kingBadges.map((badge) => {
@@ -507,7 +626,7 @@ export const ChessBoardView: React.FC<Props> = ({
                     className="w-14 h-14 rounded-xl bg-[#0E141B] border border-slate-600 hover:border-[#D4A853] hover:scale-105 active:scale-95 p-2 transition-all duration-150 cursor-pointer"
                     aria-label={`Превратить в ${promo}`}
                   >
-                    <ChessPieceSvg type={promo} color={pendingPromotion.color} />
+                    <ChessPieceSvg type={promo} color={pendingPromotion.color} style={pieceStyle} />
                   </button>
                 ))}
               </div>

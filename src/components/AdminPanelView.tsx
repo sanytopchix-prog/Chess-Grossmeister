@@ -7,11 +7,13 @@ import {
   EyeOff,
   History,
   LayoutDashboard,
+  LifeBuoy,
   Megaphone,
   Pin,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Shield,
   ShieldCheck,
   ShieldOff,
@@ -28,6 +30,8 @@ import type {
   AnnouncementRecord,
   BannedUserRecord,
   LeaderboardEntry,
+  SupportTicketRecord,
+  SupportTicketStatus,
   TournamentParticipantRecord,
   TournamentRecord,
   TournamentStatus,
@@ -44,8 +48,13 @@ import {
   formatTournamentFormatLabel,
   formatTournamentStatusLabel,
 } from '../utils/clubData';
+import {
+  formatSupportCategoryLabel,
+  formatSupportStatusLabel,
+  type SupportReplyDraft,
+} from '../utils/supportValidation';
 
-type AdminSection = 'overview' | 'players' | 'tournaments' | 'announcements' | 'logs';
+type AdminSection = 'overview' | 'players' | 'tournaments' | 'announcements' | 'support' | 'logs';
 
 interface Props {
   currentUid: string;
@@ -57,6 +66,7 @@ interface Props {
   admins: AdminRoleRecord[];
   bannedUsers: BannedUserRecord[];
   announcements: AnnouncementRecord[];
+  supportTickets: SupportTicketRecord[];
   logs: AdminLogRecord[];
   onRefresh: () => void;
   onUpdatePlayer: (targetUid: string, draft: AdminPlayerEditDraft) => Promise<void>;
@@ -73,6 +83,7 @@ interface Props {
   onPublishStarterNews: () => Promise<void>;
   onToggleAnnouncementPin: (announcementId: string, pinned: boolean) => Promise<void>;
   onDeleteAnnouncement: (announcementId: string, title: string) => Promise<void>;
+  onReplySupportTicket: (ticketId: string, subject: string, draft: SupportReplyDraft) => Promise<void>;
 }
 
 function formatDateTime(ms: number): string {
@@ -98,6 +109,7 @@ export const AdminPanelView: React.FC<Props> = ({
   admins,
   bannedUsers,
   announcements,
+  supportTickets,
   logs,
   onRefresh,
   onUpdatePlayer,
@@ -114,6 +126,7 @@ export const AdminPanelView: React.FC<Props> = ({
   onPublishStarterNews,
   onToggleAnnouncementPin,
   onDeleteAnnouncement,
+  onReplySupportTicket,
 }) => {
   const [section, setSection] = useState<AdminSection>('overview');
   const [busy, setBusy] = useState(false);
@@ -143,6 +156,12 @@ export const AdminPanelView: React.FC<Props> = ({
   const [annPinned, setAnnPinned] = useState(true);
   const [confirmDeleteAnnId, setConfirmDeleteAnnId] = useState<string | null>(null);
 
+  // Support inbox state
+  const [supportFilter, setSupportFilter] = useState<'all' | SupportTicketStatus>('all');
+  const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [replyStatus, setReplyStatus] = useState<SupportTicketStatus>('answered');
+
   const bannedMap = useMemo(() => new Map(bannedUsers.map((b) => [b.uid, b])), [bannedUsers]);
   const adminUidSet = useMemo(() => new Set(admins.map((a) => a.uid)), [admins]);
 
@@ -158,6 +177,16 @@ export const AdminPanelView: React.FC<Props> = ({
     () => tournaments.filter((t) => t.status === 'open').length,
     [tournaments]
   );
+
+  const openTicketsCount = useMemo(
+    () => supportTickets.filter((t) => t.status === 'open').length,
+    [supportTickets]
+  );
+
+  const filteredTickets = useMemo(() => {
+    if (supportFilter === 'all') return supportTickets;
+    return supportTickets.filter((t) => t.status === supportFilter);
+  }, [supportFilter, supportTickets]);
 
   const runAction = async (fn: () => Promise<void>, successText: string) => {
     setBusy(true);
@@ -284,6 +313,7 @@ export const AdminPanelView: React.FC<Props> = ({
             { id: 'players', label: 'Игроки', icon: Users },
             { id: 'tournaments', label: 'Турниры', icon: Trophy },
             { id: 'announcements', label: 'Новости', icon: Megaphone },
+            { id: 'support', label: 'Поддержка', icon: LifeBuoy },
             { id: 'logs', label: 'Журнал', icon: History },
           ] as const
         ).map((tab) => {
@@ -303,6 +333,15 @@ export const AdminPanelView: React.FC<Props> = ({
             >
               <Icon className="w-4 h-4 shrink-0" />
               <span>{tab.label}</span>
+              {tab.id === 'support' && openTicketsCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono-tabular leading-none ${
+                    active ? 'bg-[#0E141B] text-[#D4A853]' : 'bg-[#D4A853] text-[#0E141B]'
+                  }`}
+                >
+                  {openTicketsCount}
+                </span>
+              )}
             </button>
           );
         })}
@@ -359,11 +398,13 @@ export const AdminPanelView: React.FC<Props> = ({
               </p>
             </div>
             <div className="bg-[#121A23] border border-slate-800 rounded-2xl p-4 sm:p-5">
-              <p className="text-xs text-slate-400">Блокировок</p>
+              <p className="text-xs text-slate-400">Открытых обращений</p>
               <p className="mt-1 font-mono-tabular text-3xl font-semibold text-rose-400">
-                {bannedUsers.length}
+                {openTicketsCount}
               </p>
-              <p className="text-xs text-slate-500 mt-1">Активные ограничения</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Всего: {supportTickets.length} · Банов: {bannedUsers.length}
+              </p>
             </div>
           </div>
 
@@ -1061,6 +1102,169 @@ export const AdminPanelView: React.FC<Props> = ({
               })
             )}
           </div>
+        </div>
+      )}
+
+      {/* === SUPPORT INBOX === */}
+      {section === 'support' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'all', label: `Все (${supportTickets.length})` },
+                { id: 'open', label: `Открыто (${openTicketsCount})` },
+                {
+                  id: 'answered',
+                  label: `Есть ответ (${supportTickets.filter((t) => t.status === 'answered').length})`,
+                },
+                {
+                  id: 'closed',
+                  label: `Закрыто (${supportTickets.filter((t) => t.status === 'closed').length})`,
+                },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setSupportFilter(f.id)}
+                className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ui-press ${
+                  supportFilter === f.id
+                    ? 'bg-[#D4A853]/15 border-[#D4A853] text-[#D4A853]'
+                    : 'bg-[#121A23] border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredTickets.length === 0 ? (
+            <div className="bg-[#121A23] border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-400">
+              Обращений в этой категории пока нет.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredTickets.map((ticket) => {
+                const expanded = activeTicketId === ticket.ticketId;
+                const badgeClass =
+                  ticket.status === 'answered'
+                    ? 'text-emerald-300 bg-emerald-950/50 border-emerald-700/60'
+                    : ticket.status === 'closed'
+                      ? 'text-slate-400 bg-slate-900 border-slate-700'
+                      : 'text-[#D4A853] bg-[#D4A853]/10 border-[#D4A853]/40';
+
+                return (
+                  <div
+                    key={ticket.ticketId}
+                    className={`bg-[#121A23] border rounded-2xl p-5 space-y-3 ${
+                      expanded ? 'border-[#D4A853]/70' : 'border-slate-800'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-slate-400">
+                          {formatSupportCategoryLabel(ticket.category)} · {ticket.displayName}
+                          {ticket.email ? ` (${ticket.email})` : ''} · {formatDateTime(ticket.createdAtMs)}
+                        </p>
+                        <h3 className="text-base font-semibold text-white mt-0.5 break-words">
+                          {ticket.subject}
+                        </h3>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${badgeClass}`}>
+                          {formatSupportStatusLabel(ticket.status)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (expanded) {
+                              setActiveTicketId(null);
+                            } else {
+                              setActiveTicketId(ticket.ticketId);
+                              setReplyText(ticket.adminReply || '');
+                              setReplyStatus(ticket.status === 'closed' ? 'closed' : 'answered');
+                            }
+                          }}
+                          className="min-h-[34px] px-3 rounded-lg bg-[#161F29] border border-slate-700 hover:border-[#D4A853] text-xs font-semibold text-slate-200 cursor-pointer"
+                        >
+                          {expanded ? 'Свернуть' : ticket.adminReply ? 'Изменить ответ' : 'Ответить'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="text-sm text-slate-300 whitespace-pre-line break-words">
+                      {ticket.message}
+                    </p>
+
+                    {ticket.adminReply && !expanded && (
+                      <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-800/40 text-xs text-slate-200">
+                        <p className="font-semibold text-emerald-300 mb-1">
+                          Ответ ({ticket.adminReplierName || 'Администрация'}):
+                        </p>
+                        <p className="whitespace-pre-line break-words">{ticket.adminReply}</p>
+                      </div>
+                    )}
+
+                    {expanded && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          await runAction(async () => {
+                            await onReplySupportTicket(ticket.ticketId, ticket.subject, {
+                              status: replyStatus,
+                              adminReply: replyText,
+                            });
+                            setActiveTicketId(null);
+                          }, 'Ответ по обращению сохранён.');
+                        }}
+                        className="pt-3 border-t border-slate-800 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="text-xs text-slate-400">Статус:</label>
+                          <select
+                            value={replyStatus}
+                            onChange={(e) => setReplyStatus(e.target.value as SupportTicketStatus)}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#0E141B] border border-slate-700 text-xs text-white focus:border-[#D4A853] focus:outline-none cursor-pointer"
+                          >
+                            <option value="open">Открыто</option>
+                            <option value="answered">Есть ответ</option>
+                            <option value="closed">Закрыто</option>
+                          </select>
+                        </div>
+
+                        <textarea
+                          rows={3}
+                          maxLength={1000}
+                          value={replyText}
+                          onChange={(e) => setReplyText(e.target.value)}
+                          placeholder="Напишите ответ пользователю…"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#0E141B] border border-slate-700 focus:border-[#D4A853] focus:outline-none text-sm text-white placeholder:text-slate-500"
+                        />
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTicketId(null)}
+                            className="min-h-[38px] px-4 rounded-xl bg-[#161F29] border border-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
+                          >
+                            Отмена
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="min-h-[38px] px-4 rounded-xl bg-[#D4A853] text-[#0E141B] text-xs font-semibold flex items-center gap-1.5 hover:brightness-110 cursor-pointer disabled:opacity-60"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Сохранить ответ</span>
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

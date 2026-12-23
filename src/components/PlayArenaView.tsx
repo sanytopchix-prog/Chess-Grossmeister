@@ -6,6 +6,7 @@ import {
   Globe,
   GraduationCap,
   Lightbulb,
+  Palette,
   RotateCcw,
   RotateCw,
   Swords,
@@ -17,7 +18,21 @@ import {
 import { BOTS, TEACHERS } from '../data/opponents';
 import { analyzeCoachHint, selectBotMove } from '../engine/chessAI';
 import { useOnlineChess } from '../hooks/useOnlineChess';
-import type { BoardTheme, BotProfile, CoachHint, TeacherProfile, TimeControlId } from '../types/chess';
+import type {
+  BotProfile,
+  CoachHint,
+  ExtendedBoardTheme,
+  GameVariant,
+  PieceStyle,
+  TeacherProfile,
+  TimeControlId,
+} from '../types/chess';
+import {
+  createVariantStartingFen,
+  GAME_VARIANTS,
+  getVariantInfo,
+} from '../utils/chessVariants';
+import { getBoardThemeDef } from '../utils/customization';
 import {
   INITIAL_LOCAL_CHEAT_STATE,
   isLocalCheatsAllowed,
@@ -26,9 +41,16 @@ import {
   spawnExtraQueen,
   type LocalCheatState,
 } from '../utils/localCheats';
+import {
+  MOVE_CLASSIFICATION_META,
+  evaluatePlayedMove,
+  type BoardMoveAnnotation,
+} from '../utils/moveEvaluation';
 import type { OutcomeKind } from '../utils/outcomeEffects';
 import { playChessSound } from '../utils/sound';
+import { getTimeControlConfig, TIME_CONTROLS } from '../utils/timeControls';
 import { ChessBoardView } from './ChessBoardView';
+import { CustomizationPanel } from './CustomizationPanel';
 import { GameOutcomeOverlay } from './GameOutcomeOverlay';
 import { LocalCheatsPanel } from './LocalCheatsPanel';
 import { OnlineLobbyControls } from './OnlineArenaPanel';
@@ -38,11 +60,13 @@ interface Props {
   playerName: string;
   playerElo: number;
   uid: string | null;
-  boardTheme: BoardTheme;
+  boardTheme: ExtendedBoardTheme;
+  pieceStyle: PieceStyle;
   soundEnabled: boolean;
   initialOpponentId?: string | null;
   initialRoomCode?: string | null;
-  onChangeBoardTheme: (theme: BoardTheme) => void;
+  onChangeBoardTheme: (theme: ExtendedBoardTheme) => void;
+  onChangePieceStyle: (style: PieceStyle) => void;
   onToggleSound: () => void;
   onMatchFinished: (params: {
     opponentId: string;
@@ -55,12 +79,6 @@ interface Props {
     pgn: string;
   }) => number; // returns eloDelta
 }
-
-const TIME_CONTROLS: { id: TimeControlId; label: string; seconds: number | null }[] = [
-  { id: 'blitz_5', label: '5 мин', seconds: 300 },
-  { id: 'rapid_10', label: '10 мин', seconds: 600 },
-  { id: 'unlimited', label: 'Без часов', seconds: null },
-];
 
 function formatClock(seconds: number | null): string {
   if (seconds === null) return '∞';
@@ -75,10 +93,12 @@ export const PlayArenaView: React.FC<Props> = ({
   playerElo,
   uid,
   boardTheme,
+  pieceStyle,
   soundEnabled,
   initialOpponentId,
   initialRoomCode,
   onChangeBoardTheme,
+  onChangePieceStyle,
   onToggleSound,
   onMatchFinished,
 }) => {
@@ -91,10 +111,14 @@ export const PlayArenaView: React.FC<Props> = ({
   });
   const [selectedOpponentId, setSelectedOpponentId] = useState<string>(() => {
     if (initialOpponentId && allOpponents.some((o) => o.id === initialOpponentId)) return initialOpponentId;
-    return BOTS[1].id;
+    return BOTS.find((b) => b.id === 'bot_astra')?.id || BOTS[0].id;
   });
   const [colorChoice, setColorChoice] = useState<'w' | 'b' | 'random'>('w');
   const [timeControl, setTimeControl] = useState<TimeControlId>('rapid_10');
+  const [gameVariant, setGameVariant] = useState<GameVariant>('classic');
+  const [customizationOpen, setCustomizationOpen] = useState(false);
+  const [checksGiven, setChecksGiven] = useState<{ w: number; b: number }>({ w: 0, b: 0 });
+  const checksGivenRef = useRef<{ w: number; b: number }>({ w: 0, b: 0 });
 
   // Local / Bot / Teacher active game state
   const [fen, setFen] = useState<string>(() => new Chess().fen());
@@ -102,6 +126,7 @@ export const PlayArenaView: React.FC<Props> = ({
   const [orientation, setOrientation] = useState<Color>('w');
   const [moveList, setMoveList] = useState<string[]>([]);
   const [lastMove, setLastMove] = useState<{ from: string; to: string } | null>(null);
+  const [moveAnnotation, setMoveAnnotation] = useState<BoardMoveAnnotation | null>(null);
   const [isBotThinking, setIsBotThinking] = useState(false);
   const [coachHint, setCoachHint] = useState<CoachHint | null>(null);
   const [gameOverInfo, setGameOverInfo] = useState<{
@@ -145,8 +170,40 @@ export const PlayArenaView: React.FC<Props> = ({
   const [onlineTickNow, setOnlineTickNow] = useState<number>(() => Date.now());
   const onlineSyncAtRef = useRef<number>(Date.now());
   const onlinePrevHistoryLenRef = useRef<number>(0);
+  const onlinePrevFenRef = useRef<string | null>(null);
   const onlineReportedGameRef = useRef<string | null>(null);
+  const evalTokenRef = useRef<number>(0);
+  const [onlineMoveAnnotation, setOnlineMoveAnnotation] = useState<BoardMoveAnnotation | null>(null);
   const [onlineEloDelta, setOnlineEloDelta] = useState<number | null>(null);
+
+  const scheduleMoveAnnotation = useCallback(
+    (
+      beforeFen: string,
+      move: { from: string; to: string; promotion?: PieceSymbol },
+      ply: number,
+      target: 'local' | 'online'
+    ) => {
+      const token = ++evalTokenRef.current;
+      window.setTimeout(() => {
+        if (evalTokenRef.current !== token) return;
+        const ann = evaluatePlayedMove(beforeFen, move, ply);
+        if (!ann || evalTokenRef.current !== token) return;
+        if (target === 'online') {
+          setOnlineMoveAnnotation(ann);
+        } else {
+          setMoveAnnotation(ann);
+        }
+        if (ann.classification === 'brilliant') {
+          playChessSound('brilliant', soundEnabled);
+        } else if (ann.classification === 'great' && ann.fx !== 'check') {
+          playChessSound('great', soundEnabled);
+        } else if (ann.classification === 'blunder') {
+          playChessSound('blunder', soundEnabled);
+        }
+      }, 0);
+    },
+    [soundEnabled]
+  );
 
   const currentOpponent = useMemo(
     () => allOpponents.find((o) => o.id === selectedOpponentId) || BOTS[0],
@@ -172,6 +229,8 @@ export const PlayArenaView: React.FC<Props> = ({
     const gs = online.gameState;
     if (!gs) {
       onlinePrevHistoryLenRef.current = 0;
+      onlinePrevFenRef.current = null;
+      setOnlineMoveAnnotation(null);
       setOnlineEloDelta(null);
       return;
     }
@@ -180,13 +239,22 @@ export const PlayArenaView: React.FC<Props> = ({
     setOnlineTickNow(Date.now());
     setOnlineOrientation(gs.yourColor);
 
-    if (gs.history.length > onlinePrevHistoryLenRef.current) {
+    if (gs.history.length === 0) {
+      setOnlineMoveAnnotation(null);
+    } else if (gs.history.length > onlinePrevHistoryLenRef.current) {
       const lastSan = gs.history[gs.history.length - 1] || '';
       if (lastSan.includes('#') || lastSan.includes('+')) playChessSound('check', soundEnabled);
+      else if (lastSan.includes('=')) playChessSound('promote', soundEnabled);
+      else if (lastSan.startsWith('O-O')) playChessSound('castle', soundEnabled);
       else if (lastSan.includes('x')) playChessSound('capture', soundEnabled);
       else playChessSound('move', soundEnabled);
+
+      if (onlinePrevFenRef.current && gs.lastMove) {
+        scheduleMoveAnnotation(onlinePrevFenRef.current, gs.lastMove, gs.history.length, 'online');
+      }
     }
     onlinePrevHistoryLenRef.current = gs.history.length;
+    onlinePrevFenRef.current = gs.fen;
 
     if (gs.status === 'finished' && gs.result) {
       const reportKey = `${gs.roomId}_${gs.gameNumber}`;
@@ -219,7 +287,7 @@ export const PlayArenaView: React.FC<Props> = ({
     } else if (gs.status === 'playing') {
       setOnlineEloDelta(null);
     }
-  }, [online.gameState, onMatchFinished, soundEnabled]);
+  }, [online.gameState, onMatchFinished, scheduleMoveAnnotation, soundEnabled]);
 
   // Tactile sound cue when automatic matchmaking finds an opponent
   useEffect(() => {
@@ -239,38 +307,52 @@ export const PlayArenaView: React.FC<Props> = ({
   }, [playMode, online.gameState]);
 
   const startNewGame = useCallback(
-    (overrideOppId?: string, overrideMode?: 'bot' | 'teacher' | 'local') => {
+    (
+      overrideOppId?: string,
+      overrideMode?: 'bot' | 'teacher' | 'local',
+      overrideVariant?: GameVariant,
+      overrideTimeControl?: TimeControlId
+    ) => {
       if (botTimerRef.current) {
         window.clearTimeout(botTimerRef.current);
         botTimerRef.current = null;
       }
       const modeToUse = overrideMode ?? (playMode === 'online' ? 'bot' : playMode);
+      const variantToUse = overrideVariant ?? gameVariant;
+      const tcToUse = overrideTimeControl ?? timeControl;
       const chosenColor: Color =
         colorChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : colorChoice;
 
-      const fresh = new Chess();
+      const startFen = createVariantStartingFen(variantToUse, chosenColor);
+      const fresh = new Chess(startFen);
       chessRef.current = fresh;
       matchReportedRef.current = false;
 
-      const tc = TIME_CONTROLS.find((t) => t.id === timeControl)?.seconds ?? null;
-      setWhiteTime(tc);
-      setBlackTime(tc);
+      const tcSeconds = getTimeControlConfig(tcToUse).seconds;
+      setWhiteTime(tcSeconds);
+      setBlackTime(tcSeconds);
       setFen(fresh.fen());
       setPlayerColor(chosenColor);
       setOrientation(modeToUse === 'local' ? 'w' : chosenColor);
       setMoveList([]);
       setLastMove(null);
+      setMoveAnnotation(null);
+      evalTokenRef.current += 1;
       setCoachHint(null);
       setGameOverInfo(null);
       setOutcomeCardHidden(false);
       setIsBotThinking(false);
+      checksGivenRef.current = { w: 0, b: 0 };
+      setChecksGiven({ w: 0, b: 0 });
       cheatUsedRef.current = false;
       setCheatUsedInMatch(false);
       setCheatNotice(null);
 
       if (overrideOppId) setSelectedOpponentId(overrideOppId);
+      if (overrideVariant) setGameVariant(overrideVariant);
+      if (overrideTimeControl) setTimeControl(overrideTimeControl);
     },
-    [colorChoice, playMode, timeControl]
+    [colorChoice, gameVariant, playMode, timeControl]
   );
 
   const finalizeGame = useCallback(
@@ -291,7 +373,8 @@ export const PlayArenaView: React.FC<Props> = ({
 
       let eloDelta: number | null = null;
       const isSandboxCheatMatch = cheatUsedRef.current;
-      if (!isSandboxCheatMatch && (playMode === 'bot' || playMode === 'teacher')) {
+      const isRatedVariant = gameVariant === 'classic';
+      if (!isSandboxCheatMatch && isRatedVariant && (playMode === 'bot' || playMode === 'teacher')) {
         eloDelta = onMatchFinished({
           opponentId: currentOpponent.id,
           opponentName: currentOpponent.name,
@@ -306,7 +389,9 @@ export const PlayArenaView: React.FC<Props> = ({
       const displaySubtitle =
         isSandboxCheatMatch && !subtitle.includes('песочница')
           ? `${subtitle} · песочница (без ELO)`
-          : subtitle;
+          : !isRatedVariant && !subtitle.includes('без ELO')
+            ? `${subtitle} · ${getVariantInfo(gameVariant).shortLabel} (без ELO)`
+            : subtitle;
       setGameOverInfo({
         kind: result,
         title,
@@ -317,11 +402,37 @@ export const PlayArenaView: React.FC<Props> = ({
         isCheckmate: Boolean(opts?.isCheckmate),
       });
     },
-    [currentOpponent, onMatchFinished, playMode, playerColor, soundEnabled]
+    [currentOpponent, gameVariant, onMatchFinished, playMode, playerColor, soundEnabled]
   );
 
   const checkEndOfGame = useCallback(() => {
     const c = chessRef.current;
+
+    // Three-Check variant win condition
+    if (gameVariant === 'three_check') {
+      const counts = checksGivenRef.current;
+      if (counts.w >= 3 || counts.b >= 3) {
+        const winnerColor: Color = counts.w >= 3 ? 'w' : 'b';
+        if (playMode === 'local') {
+          finalizeGame(
+            'win',
+            winnerColor === 'w' ? 'Победа белых!' : 'Победа чёрных!',
+            'Три шаха сопернику',
+            { scoreLabel: winnerColor === 'w' ? '1 — 0' : '0 — 1', winnerColor, isCheckmate: false }
+          );
+        } else {
+          const playerWon = winnerColor === playerColor;
+          finalizeGame(
+            playerWon ? 'win' : 'loss',
+            playerWon ? 'Победа!' : 'Поражение',
+            playerWon ? 'Вы объявили 3 шаха!' : `${currentOpponent.name} объявил 3 шаха`,
+            { scoreLabel: winnerColor === 'w' ? '1 — 0' : '0 — 1', winnerColor, isCheckmate: false }
+          );
+        }
+        return true;
+      }
+    }
+
     if (!c.isGameOver()) return false;
 
     if (c.isCheckmate()) {
@@ -362,7 +473,7 @@ export const PlayArenaView: React.FC<Props> = ({
 
     finalizeGame('draw', 'Ничья', drawReason, { winnerColor: null, isCheckmate: false });
     return true;
-  }, [currentOpponent.name, finalizeGame, playMode, playerColor]);
+  }, [currentOpponent.name, finalizeGame, gameVariant, playMode, playerColor]);
 
   // Close local cheats immediately if switching to online mode
   useEffect(() => {
@@ -399,15 +510,47 @@ export const PlayArenaView: React.FC<Props> = ({
       const aiMove = selectBotMove(activeChess.fen(), botDepth, botMistake);
 
       if (aiMove) {
-        activeChess.move(aiMove);
+        const beforeFen = activeChess.fen();
+        const moverColor = activeChess.turn();
+        const appliedBotMove = activeChess.move(aiMove);
+
+        // Award Fischer increment after AI move
+        const inc = getTimeControlConfig(timeControl).incrementSeconds;
+        if (inc > 0) {
+          if (moverColor === 'w') setWhiteTime((prev) => (prev === null ? null : prev + inc));
+          else setBlackTime((prev) => (prev === null ? null : prev + inc));
+        }
+
+        if (activeChess.inCheck()) {
+          checksGivenRef.current = {
+            ...checksGivenRef.current,
+            [moverColor]: checksGivenRef.current[moverColor] + 1,
+          };
+          setChecksGiven(checksGivenRef.current);
+        }
+
+        const nextHistory = activeChess.history();
         setFen(activeChess.fen());
-        setMoveList(activeChess.history());
+        setMoveList(nextHistory);
         setLastMove({ from: aiMove.from, to: aiMove.to });
         setCoachHint(null);
 
         if (activeChess.inCheck()) playChessSound('check', soundEnabled);
+        else if (appliedBotMove.promotion) playChessSound('promote', soundEnabled);
+        else if (appliedBotMove.flags.includes('k') || appliedBotMove.flags.includes('q')) playChessSound('castle', soundEnabled);
         else if (aiMove.captured) playChessSound('capture', soundEnabled);
         else playChessSound('move', soundEnabled);
+
+        if (gameVariant === 'classic') {
+          scheduleMoveAnnotation(
+            beforeFen,
+            { from: aiMove.from, to: aiMove.to, promotion: appliedBotMove.promotion },
+            nextHistory.length,
+            'local'
+          );
+        } else {
+          setMoveAnnotation(null);
+        }
 
         checkEndOfGame();
       }
@@ -431,6 +574,9 @@ export const PlayArenaView: React.FC<Props> = ({
     cheatsAllowed,
     cheatState.freezeBot,
     cheatState.weakBot,
+    gameVariant,
+    scheduleMoveAnnotation,
+    timeControl,
   ]);
 
   // Local / AI chess clock tick
@@ -501,17 +647,48 @@ export const PlayArenaView: React.FC<Props> = ({
     if (playMode !== 'local' && c.turn() !== playerColor) return false;
 
     try {
+      const beforeFen = c.fen();
+      const moverColor = c.turn();
       const move = c.move({ from, to, promotion: promotion || 'q' });
       if (!move) return false;
 
+      // Award Fischer increment after player move
+      const inc = getTimeControlConfig(timeControl).incrementSeconds;
+      if (inc > 0) {
+        if (moverColor === 'w') setWhiteTime((prev) => (prev === null ? null : prev + inc));
+        else setBlackTime((prev) => (prev === null ? null : prev + inc));
+      }
+
+      if (c.inCheck()) {
+        checksGivenRef.current = {
+          ...checksGivenRef.current,
+          [moverColor]: checksGivenRef.current[moverColor] + 1,
+        };
+        setChecksGiven(checksGivenRef.current);
+      }
+
+      const nextHistory = c.history();
       setFen(c.fen());
-      setMoveList(c.history());
+      setMoveList(nextHistory);
       setLastMove({ from: move.from, to: move.to });
       setCoachHint(null);
 
       if (c.inCheck()) playChessSound('check', soundEnabled);
+      else if (move.promotion) playChessSound('promote', soundEnabled);
+      else if (move.flags.includes('k') || move.flags.includes('q')) playChessSound('castle', soundEnabled);
       else if (move.captured) playChessSound('capture', soundEnabled);
       else playChessSound('move', soundEnabled);
+
+      if (gameVariant === 'classic') {
+        scheduleMoveAnnotation(
+          beforeFen,
+          { from: move.from, to: move.to, promotion: move.promotion },
+          nextHistory.length,
+          'local'
+        );
+      } else {
+        setMoveAnnotation(null);
+      }
 
       checkEndOfGame();
       return true;
@@ -542,6 +719,8 @@ export const PlayArenaView: React.FC<Props> = ({
     setFen(c.fen());
     setMoveList(c.history());
     setLastMove(null);
+    setMoveAnnotation(null);
+    evalTokenRef.current += 1;
     setCoachHint(null);
   };
 
@@ -813,7 +992,7 @@ export const PlayArenaView: React.FC<Props> = ({
                   type="button"
                   onClick={() => {
                     setPlayMode('bot');
-                    setSelectedOpponentId(BOTS[1].id);
+                    setSelectedOpponentId(BOTS.find((b) => b.id === 'bot_astra')?.id || BOTS[0].id);
                   }}
                   className={`min-h-[40px] flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                     playMode === 'bot' ? 'bg-[#D4A853] text-[#0E141B]' : 'text-slate-300 hover:text-white'
@@ -881,6 +1060,7 @@ export const PlayArenaView: React.FC<Props> = ({
                 isSearchingMatch={online.isSearchingMatch}
                 searchTimeControl={online.searchTimeControl}
                 gameState={online.gameState}
+                pingMs={online.pingMs}
                 error={online.error}
                 colorChoice={colorChoice}
                 timeControl={timeControl}
@@ -897,7 +1077,7 @@ export const PlayArenaView: React.FC<Props> = ({
             ) : (
               <>
                 {playMode !== 'local' && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 animate-panel-in">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 animate-panel-in">
                     {(playMode === 'bot' ? BOTS : TEACHERS).map((opp) => {
                       const active = opp.id === selectedOpponentId;
                       return (
@@ -905,7 +1085,7 @@ export const PlayArenaView: React.FC<Props> = ({
                           key={opp.id}
                           type="button"
                           onClick={() => startNewGame(opp.id)}
-                          className={`min-h-[56px] p-2.5 rounded-xl border text-left transition-all duration-150 flex items-center gap-2.5 cursor-pointer ${
+                          className={`min-h-[54px] p-2 rounded-xl border text-left transition-all duration-150 flex items-center gap-2 cursor-pointer ${
                             active
                               ? 'bg-[#1D2836] border-[#D4A853] shadow-sm'
                               : 'bg-[#0E141B]/70 border-slate-800 hover:border-slate-600'
@@ -916,12 +1096,12 @@ export const PlayArenaView: React.FC<Props> = ({
                               src={opp.imageUrl}
                               alt={opp.name}
                               referrerPolicy="no-referrer"
-                              className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-700"
+                              className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-700"
                             />
                           ) : (
                             <div
                               style={{ backgroundColor: `${opp.accentHex}22`, color: opp.accentHex }}
-                              className="w-9 h-9 rounded-lg flex items-center justify-center font-display text-lg font-bold shrink-0 border border-slate-700"
+                              className="w-8 h-8 rounded-lg flex items-center justify-center font-display text-base font-bold shrink-0 border border-slate-700"
                             >
                               {opp.name[0]}
                             </div>
@@ -936,51 +1116,68 @@ export const PlayArenaView: React.FC<Props> = ({
                   </div>
                 )}
 
-                {/* Quick Setup Row */}
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
-                  {playMode !== 'local' && (
-                    <div className="flex items-center gap-1 bg-[#0E141B] rounded-lg p-1 border border-slate-800">
-                      {(['w', 'random', 'b'] as const).map((c) => (
+                {/* Quick Setup Row: Color, Time Controls, Variants, Appearance */}
+                <div className="space-y-2 text-xs text-slate-300">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {playMode !== 'local' && (
+                      <div className="flex items-center gap-1 bg-[#0E141B] rounded-lg p-1 border border-slate-800">
+                        {(['w', 'random', 'b'] as const).map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setColorChoice(c)}
+                            className={`min-h-[32px] px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                              colorChoice === c ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {c === 'w' ? 'Белые' : c === 'b' ? 'Чёрные' : 'Случайно'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 bg-[#0E141B] rounded-lg p-1 border border-slate-800 w-full sm:w-auto">
+                      {GAME_VARIANTS.map((v) => (
                         <button
-                          key={c}
+                          key={v.id}
                           type="button"
-                          onClick={() => setColorChoice(c)}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                            colorChoice === c ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+                          onClick={() => startNewGame(undefined, undefined, v.id)}
+                          title={v.description}
+                          className={`min-h-[32px] px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer text-center ${
+                            gameVariant === v.id ? 'bg-[#D4A853] text-[#0E141B] font-semibold' : 'text-slate-400 hover:text-white'
                           }`}
                         >
-                          {c === 'w' ? 'Белые' : c === 'b' ? 'Чёрные' : 'Случайно'}
+                          {v.shortLabel}
                         </button>
                       ))}
                     </div>
-                  )}
 
-                  <div className="flex items-center gap-1 bg-[#0E141B] rounded-lg p-1 border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setCustomizationOpen((o) => !o)}
+                      aria-expanded={customizationOpen}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg border font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                        customizationOpen
+                          ? 'bg-[#D4A853]/15 border-[#D4A853] text-[#D4A853]'
+                          : 'bg-[#0E141B] border-slate-800 text-slate-200 hover:border-slate-600'
+                      }`}
+                    >
+                      <Palette className="w-3.5 h-3.5" />
+                      <span>Оформление</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1 bg-[#0E141B] rounded-lg p-1 border border-slate-800 w-fit max-w-full">
                     {TIME_CONTROLS.map((tc) => (
                       <button
                         key={tc.id}
                         type="button"
                         onClick={() => setTimeControl(tc.id)}
-                        className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                        className={`min-h-[32px] px-2.5 py-1 rounded-md font-medium font-mono-tabular transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           timeControl === tc.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
                         }`}
                       >
                         {tc.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-1 bg-[#0E141B] rounded-lg p-1 border border-slate-800">
-                    {(['walnut', 'emerald', 'slate'] as BoardTheme[]).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => onChangeBoardTheme(t)}
-                        className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                          boardTheme === t ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {t === 'walnut' ? 'Орех' : t === 'emerald' ? 'Клуб' : 'Сланец'}
                       </button>
                     ))}
                   </div>
@@ -990,6 +1187,26 @@ export const PlayArenaView: React.FC<Props> = ({
           </div>
         </div>
       </section>
+
+      {/* Expandable Board & Piece Customization Panel */}
+      <CustomizationPanel
+        open={customizationOpen}
+        boardTheme={boardTheme}
+        pieceStyle={pieceStyle}
+        onChangeBoardTheme={onChangeBoardTheme}
+        onChangePieceStyle={onChangePieceStyle}
+        onClose={() => setCustomizationOpen(false)}
+      />
+
+      {/* Active Three-Check Variant Banner */}
+      {!isOnlineActive && gameVariant === 'three_check' && (
+        <div className="max-w-[540px] mx-auto px-4 py-2 rounded-xl bg-[#161F29] border border-[#D4A853]/40 flex items-center justify-between text-xs text-slate-200">
+          <span className="font-semibold text-[#D4A853]">Режим «Три шаха»</span>
+          <span className="font-mono-tabular">
+            Белые: <strong>{checksGiven.w}/3</strong> · Чёрные: <strong>{checksGiven.b}/3</strong>
+          </span>
+        </div>
+      )}
 
       {/* Main Arena Split: Board Left, Controls + Notation Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1071,9 +1288,11 @@ export const PlayArenaView: React.FC<Props> = ({
               fen={activeFen}
               orientation={activeOrientation}
               theme={boardTheme}
+              pieceStyle={pieceStyle}
               interactive={boardInteractive}
               allowedColor={allowedColor}
               lastMove={activeLastMove}
+              moveAnnotation={isOnlineActive ? onlineMoveAnnotation : moveAnnotation}
               outcome={
                 isOnlineActive
                   ? onlineGs?.status === 'finished' && onlineGs.result
@@ -1278,6 +1497,7 @@ export const PlayArenaView: React.FC<Props> = ({
           {isOnlineActive && onlineGs ? (
             <OnlineMatchSidebar
               gameState={onlineGs}
+              pingMs={online.pingMs}
               soundEnabled={soundEnabled}
               onToggleSound={onToggleSound}
               onFlipBoard={() => setOnlineOrientation((o) => (o === 'w' ? 'b' : 'w'))}
@@ -1296,20 +1516,14 @@ export const PlayArenaView: React.FC<Props> = ({
                     Нажмите «Найти соперника» для автоматического подбора по рейтингу, создайте свой стол по ссылке или выберите открытый стол выше.
                   </p>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {(['walnut', 'emerald', 'slate'] as BoardTheme[]).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => onChangeBoardTheme(t)}
-                        className={`min-h-[34px] px-3 py-1 rounded-lg font-medium border transition-colors cursor-pointer ${
-                          boardTheme === t
-                            ? 'bg-slate-700 border-slate-500 text-white'
-                            : 'bg-[#0E141B] border-slate-800 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {t === 'walnut' ? 'Орех' : t === 'emerald' ? 'Клуб' : 'Сланец'}
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setCustomizationOpen((o) => !o)}
+                      className="min-h-[36px] px-3 py-1 rounded-lg font-medium border bg-[#0E141B] border-slate-700 hover:border-[#D4A853] text-slate-200 flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Palette className="w-3.5 h-3.5 text-[#D4A853]" />
+                      <span>Оформление: {getBoardThemeDef(boardTheme).label}</span>
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -1353,6 +1567,40 @@ export const PlayArenaView: React.FC<Props> = ({
                       <span>Звук</span>
                     </button>
                   </div>
+
+                  {moveAnnotation && (() => {
+                    const meta = MOVE_CLASSIFICATION_META[moveAnnotation.classification];
+                    return (
+                      <div
+                        key={moveAnnotation.moveKey}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#0E141B] border border-slate-800 animate-subpanel-in"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            style={{ backgroundColor: meta.colorHex }}
+                            className={`w-6 h-6 rounded-full flex items-center justify-center font-mono-tabular font-extrabold text-[10px] shrink-0 shadow-xs ${
+                              meta.kind === 'inaccuracy' ? 'text-[#1C2024]' : 'text-white'
+                            }`}
+                          >
+                            {meta.kind === 'book' ? (
+                              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                              </svg>
+                            ) : (
+                              meta.symbol
+                            )}
+                          </span>
+                          <span className="text-xs font-semibold text-white truncate">
+                            {meta.label}
+                          </span>
+                        </div>
+                        <span className="font-mono-tabular text-xs font-semibold text-[#D4A853] shrink-0">
+                          {moveAnnotation.san}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {coachHint && (
                     <div className="p-3.5 rounded-xl bg-sky-950/50 border border-sky-700/50 text-sm space-y-1 animate-panel-in">

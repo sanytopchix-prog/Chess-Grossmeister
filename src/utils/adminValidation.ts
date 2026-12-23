@@ -122,6 +122,10 @@ export function formatAdminActionLabel(action: AdminLogAction): string {
       return 'Выдача прав администратора';
     case 'revoke_admin':
       return 'Снятие прав администратора';
+    case 'reply_support_ticket':
+      return 'Ответ в техподдержке';
+    case 'update_support_ticket':
+      return 'Статус обращения';
     default:
       return action;
   }

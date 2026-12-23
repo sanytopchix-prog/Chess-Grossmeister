@@ -341,11 +341,38 @@ service cloud.firestore {
           'update_announcement',
           'delete_announcement',
           'grant_admin',
-          'revoke_admin'
+          'revoke_admin',
+          'reply_support_ticket',
+          'update_support_ticket'
         ]
         && isValidId(data.targetId)
         && data.details is string && data.details.size() <= 240
         && data.createdAt is timestamp;
+    }
+
+    function isValidSupportTicket(data, ticketId) {
+      return data.keys().hasAll([
+          'ticketId', 'uid', 'displayName', 'email', 'category',
+          'subject', 'message', 'status', 'adminReply', 'adminReplierName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketId', 'uid', 'displayName', 'email', 'category',
+          'subject', 'message', 'status', 'adminReply', 'adminReplierName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ticketId) && data.ticketId == ticketId
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 40
+        && data.email is string && data.email.size() <= 120
+        && data.category in ['bug', 'account', 'feature', 'other']
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 80
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1000
+        && data.status in ['open', 'answered', 'closed']
+        && data.adminReply is string && data.adminReply.size() <= 1000
+        && data.adminReplierName is string && data.adminReplierName.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -718,6 +745,40 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
 
       allow update, delete: if false;
+    }
+
+    // 11. Support Center Tickets (owner read/create, admin inbox & reply)
+    match /support_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isNotBanned()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming(), ticketId)
+        && incoming().uid == request.auth.uid
+        && (incoming().email == '' || ('email' in request.auth.token && request.auth.token.email is string && incoming().email == request.auth.token.email))
+        && incoming().status == 'open'
+        && incoming().adminReply == ''
+        && incoming().adminReplierName == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming(), ticketId)
+        && incoming().ticketId == existing().ticketId
+        && incoming().uid == existing().uid
+        && incoming().displayName == existing().displayName
+        && incoming().email == existing().email
+        && incoming().category == existing().category
+        && incoming().subject == existing().subject
+        && incoming().message == existing().message
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'adminReplierName', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(ticketId);
     }
   }
 }
